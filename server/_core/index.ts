@@ -69,6 +69,83 @@ async function startServer() {
       res.redirect(302, "/login?error=google_unavailable");
     }
   });
+  app.post("/api/auth/login", async (req, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!email || !password) {
+      res.status(400).json({ error: "Email and password are required." });
+      return;
+    }
+    if (!isAllowlistedAdminEmail(email)) {
+      res.status(403).json({ error: "This email is not authorized for Tickwise." });
+      return;
+    }
+    try {
+      const identity = await sdk.signInWithPassword(email, password);
+      const user = await sdk.ensureAdminUser(identity, "email");
+      const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || email });
+      res.cookie(COOKIE_NAME, sessionToken, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[Auth] Password login failed", error instanceof Error ? error.message : "unknown error");
+      res.status(401).json({ error: "Invalid email or password." });
+    }
+  });
+  app.post("/api/auth/signup", async (req, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!email || password.length < 8) {
+      res.status(400).json({ error: "Use the authorized email and a password of at least 8 characters." });
+      return;
+    }
+    if (!isAllowlistedAdminEmail(email)) {
+      res.status(403).json({ error: "Only the configured admin email can create this account." });
+      return;
+    }
+    try {
+      const identity = await sdk.signUpWithPassword(email, password);
+      if (identity.confirmationRequired) {
+        res.json({ success: true, confirmationRequired: true });
+        return;
+      }
+      const user = await sdk.ensureAdminUser(identity, "email");
+      const sessionToken = await sdk.createSessionToken(user.openId, { name: user.name || email });
+      res.cookie(COOKIE_NAME, sessionToken, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+      res.json({ success: true, confirmationRequired: false });
+    } catch (error) {
+      console.error("[Auth] Password signup failed", error instanceof Error ? error.message : "unknown error");
+      res.status(400).json({ error: "Could not create the account. It may already exist." });
+    }
+  });
+  app.post("/api/auth/forgot-password", async (req, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    if (!email || !isAllowlistedAdminEmail(email)) {
+      res.status(400).json({ error: "Enter the configured administrator email." });
+      return;
+    }
+    try {
+      await sdk.requestPasswordReset(email, `${ENV.publicUrl}/reset-password`);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[Auth] Password reset request failed", error instanceof Error ? error.message : "unknown error");
+      res.status(503).json({ error: "Could not send the reset email. Configure Supabase email delivery and try again." });
+    }
+  });
+  app.post("/api/auth/reset-password", async (req, res) => {
+    const accessToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!accessToken || password.length < 8) {
+      res.status(400).json({ error: "Use a valid reset link and a password of at least 8 characters." });
+      return;
+    }
+    try {
+      await sdk.updatePassword(accessToken, password);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("[Auth] Password reset failed", error instanceof Error ? error.message : "unknown error");
+      res.status(400).json({ error: "This reset link is invalid or expired. Request a new one." });
+    }
+  });
   app.post("/api/auth/google/callback", async (req, res) => {
     const accessToken = typeof req.body?.accessToken === "string" ? req.body.accessToken : "";
     if (!accessToken || accessToken.length > 8192) {

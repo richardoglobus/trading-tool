@@ -18,6 +18,14 @@ type SupabaseUser = {
   user_metadata?: { full_name?: string; name?: string };
 };
 
+type SupabaseAuthResponse = {
+  access_token?: string;
+  user?: SupabaseUser;
+  msg?: string;
+  error_description?: string;
+  error?: string;
+};
+
 export type SessionPayload = {
   openId: string;
   appId: string;
@@ -47,6 +55,42 @@ class SDKServer {
   private normalizeSupabaseUser(user: SupabaseUser) {
     const name = user.user_metadata?.full_name || user.user_metadata?.name || user.email || "";
     return { openId: user.id, name, email: user.email ?? null };
+  }
+
+  async signInWithPassword(email: string, password: string) {
+    const { data } = await this.supabaseClient.post<SupabaseAuthResponse>(
+      "/auth/v1/token?grant_type=password",
+      { email, password },
+    );
+    if (!data.access_token || !data.user) {
+      throw new Error(data.error_description || data.msg || data.error || "Invalid email or password");
+    }
+    return this.normalizeSupabaseUser(data.user);
+  }
+
+  async signUpWithPassword(email: string, password: string) {
+    const { data } = await this.supabaseClient.post<SupabaseAuthResponse>(
+      "/auth/v1/signup",
+      { email, password },
+    );
+    if (!data.user) {
+      throw new Error(data.error_description || data.msg || data.error || "Could not create account");
+    }
+    return {
+      ...this.normalizeSupabaseUser(data.user),
+      confirmationRequired: !data.access_token,
+    };
+  }
+
+  async requestPasswordReset(email: string, redirectTo: string) {
+    await this.supabaseClient.post("/auth/v1/recover", { email, redirect_to: redirectTo });
+  }
+
+  async updatePassword(accessToken: string, password: string) {
+    const { data } = await this.supabaseClient.put<SupabaseUser>("/auth/v1/user", { password }, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!data?.id) throw new Error("Password update failed");
   }
 
   async getGoogleAuthorizationUrl(redirectTo: string) {
@@ -129,13 +173,13 @@ class SDKServer {
     return user;
   }
 
-  async ensureAdminUser(identity: { openId: string; name: string; email: string | null }) {
+  async ensureAdminUser(identity: { openId: string; name: string; email: string | null }, loginMethod = "google") {
     if (!isAllowlistedAdminEmail(identity.email)) throw ForbiddenError("Account is not authorized");
     await db.upsertUser({
       openId: identity.openId,
       name: identity.name || null,
       email: identity.email,
-      loginMethod: "google",
+      loginMethod,
       role: "admin",
       lastSignedIn: new Date(),
     });
