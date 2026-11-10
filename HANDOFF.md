@@ -4,20 +4,20 @@ This bundle is a source snapshot for a **new, separate Manus account/project**. 
 
 ## Current state at handoff
 
-The project contains the Deriv public tick analyzer, 5/20 SMA indicator, paper-only simulator, client-side USD balance sizing, Manus OAuth integration, a server-side private-page gate, and the single-admin email allowlist. In the original Manus project, Server and Database were enabled, the initial users-table migration was applied, and the protected `TICKWISE_ADMIN_EMAIL` setting was configured. None of those account-specific settings or the original database are copied here.
+The project contains the Deriv public tick analyzer, 5/20 SMA indicator, paper-only simulator, client-side USD balance sizing, Google sign-in through Supabase Auth, a server-side private-page gate, and the single-admin email allowlist. The destination project must provide its own Supabase Auth project, Google OAuth provider, database, session secret, and protected `TICKWISE_ADMIN_EMAIL`. None of those account-specific settings or the original database are copied here.
 
-`pnpm check` and `pnpm build` passed in the source project. Local HTTP checks showed `/` redirects to `/login`, `/login` and `/api/health` respond, and the route manifest is valid JSON. However, the Preview screenshot tool returned a blank white image for the login page, and a real Manus OAuth sign-in was not completed. **Treat the login UI as not yet visually verified; diagnose it and verify the approved account can sign in before publishing.** The project was not published; this bundle has no public website URL.
+`pnpm check` and `pnpm build` passed in the source project. Google sign-in requires the destination's Supabase provider, Google OAuth client, and admin-email allowlist to be configured before it can be verified.
 
 ## Import into another Manus account
 
 1. Download this ZIP, then sign in to the destination Manus account and start a new website/WebDev task.
 2. Upload the ZIP to that task and also provide `CONTINUATION_PROMPT.md`. Ask Manus to create a **new** managed WebDev website and restore the files into it. Do not attach or reuse the original account’s database or credentials.
-3. Enable the new project’s managed **Server** and **Database** capabilities when asked. These are required for Manus OAuth and the user table.
-4. In the destination project’s protected secret settings, set `TICKWISE_ADMIN_EMAIL` to the destination admin’s Manus account email, with both development/Preview and production scope. Do not copy the original account’s email or any other account’s secrets.
+3. Enable the new project’s managed **Server** and **Database** capabilities when asked. These are required for server-side sessions and the user table.
+4. Configure Google as a Supabase Auth provider using a Google OAuth client. Set the Google redirect URI to the Supabase project's `/auth/v1/callback`, add the deployed site URL and `/auth/callback` to Supabase's allowed redirect URLs, and configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `TICKWISE_PUBLIC_URL`, `MANUS_JWT_SECRET`, `DATABASE_URL`, and `TICKWISE_ADMIN_EMAIL` in the protected Render environment. The allowlisted email must be the Google account email.
 5. In the new project directory, install from the lockfile and apply the included migration: `pnpm install --frozen-lockfile`, then `pnpm db:migrate`. Run `pnpm check` and `pnpm build`. Start Preview with the project’s server command (`pnpm dev` in this template).
-6. Verify unauthenticated `/` redirects to `/login`, only the allowlisted Manus account can reach the dashboard, `/api/health` remains available to the hosting health check, and the balance input is not transmitted or persisted. Diagnose the blank Preview before treating login as complete. Keep the site unpublished until the destination account explicitly approves publication.
+6. Verify unauthenticated `/` redirects to `/login`, only the allowlisted Google account can reach the dashboard, `/api/health` remains available to the hosting health check, and the balance input is not transmitted or persisted. Keep the site unpublished until the destination account explicitly approves publication.
 
-The app needs Manus-managed runtime values such as its own project ID, OAuth/session signing secret, and database URL. The new WebDev project should provision these; do not copy values from another account or place them in frontend code. The Deriv quote feed is public and requires no Deriv API token. Tickwise does not place orders or predict the next tick.
+The app needs server-side values such as `MANUS_JWT_SECRET`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `TICKWISE_PUBLIC_URL`, and `TICKWISE_ADMIN_EMAIL`. Configure these in protected Render settings; store the Google OAuth client secret in Supabase's Google provider settings, never in the app bundle. For local development, set `TICKWISE_PUBLIC_URL=http://localhost:3000` and add localhost to the Supabase redirect allowlist. The Deriv quote feed is public and requires no Deriv API token. Tickwise does not place orders or predict the next tick.
 
 ## GitHub and project access
 
@@ -37,4 +37,4 @@ Replace `OWNER/REPOSITORY` with the destination repository. Alternatively, conne
 
 ## Running outside Manus
 
-The project uses Node.js 22 and pnpm 10.18.0. A local frontend/server process can be started with `pnpm dev`, but Manus OAuth and database-backed sessions require valid Manus-managed runtime configuration and a migrated database. A plain local checkout without those values will not provide a working private sign-in. Never put the admin email allowlist, session secret, database URL, or OAuth secrets in client-side files.
+The project uses Node.js 22 and pnpm 10.18.0. A local frontend/server process can be started with `pnpm dev`, but Google sign-in and database-backed sessions require valid Supabase and database configuration. A plain local checkout without those values will not provide a working private sign-in. Never put the admin email allowlist, session secret, database URL, Google client secret, or other OAuth secrets in client-side files.

@@ -13,7 +13,7 @@ export const users = pgTable("tickwise_users", {
    * Use this for relations between tables.
    */
   id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
+  /** Supabase Auth user ID returned after Google sign-in. Unique per user. */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   name: text("name"),
   email: varchar("email", { length: 320 }),

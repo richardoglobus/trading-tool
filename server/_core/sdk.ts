@@ -18,14 +18,6 @@ type SupabaseUser = {
   user_metadata?: { full_name?: string; name?: string };
 };
 
-type SupabaseAuthResponse = {
-  access_token?: string;
-  user?: SupabaseUser;
-  msg?: string;
-  error_description?: string;
-  error?: string;
-};
-
 export type SessionPayload = {
   openId: string;
   appId: string;
@@ -33,11 +25,9 @@ export type SessionPayload = {
 };
 
 class SDKServer {
-  private readonly client: AxiosInstance;
   private readonly supabaseClient: AxiosInstance;
 
-  constructor(client: AxiosInstance = axios.create({ timeout: AXIOS_TIMEOUT_MS })) {
-    this.client = client;
+  constructor() {
     this.supabaseClient = axios.create({
       baseURL: ENV.supabaseUrl,
       timeout: AXIOS_TIMEOUT_MS,
@@ -59,41 +49,33 @@ class SDKServer {
     return { openId: user.id, name, email: user.email ?? null };
   }
 
-  async signInWithPassword(email: string, password: string) {
-    const { data } = await this.supabaseClient.post<SupabaseAuthResponse>(
-      "/auth/v1/token?grant_type=password",
-      { email, password },
-    );
-    if (!data.access_token || !data.user) {
-      throw new Error(data.error_description || data.msg || data.error || "Invalid email or password");
+  async getGoogleAuthorizationUrl(redirectTo: string) {
+    if (!ENV.supabaseUrl || !ENV.supabasePublishableKey) {
+      throw new Error("Supabase authentication is not configured");
     }
-    return { ...this.normalizeSupabaseUser(data.user), accessToken: data.access_token };
-  }
 
-  async signUpWithPassword(email: string, password: string) {
-    const { data } = await this.supabaseClient.post<SupabaseAuthResponse>(
-      "/auth/v1/signup",
-      { email, password },
-    );
-    if (!data.user) {
-      throw new Error(data.error_description || data.msg || data.error || "Could not create account");
+    const { headers } = await this.supabaseClient.get("/auth/v1/authorize", {
+      params: { provider: "google", redirect_to: redirectTo },
+      maxRedirects: 0,
+      validateStatus: status => status >= 300 && status < 400,
+    });
+    const location = headers.location;
+    if (typeof location !== "string") {
+      throw new Error("Supabase did not return a Google authorization redirect");
     }
-    return {
-      ...this.normalizeSupabaseUser(data.user),
-      accessToken: data.access_token ?? null,
-      confirmationRequired: !data.access_token,
-    };
+    const authorizationUrl = new URL(location);
+    if (authorizationUrl.protocol !== "https:" || authorizationUrl.hostname !== "accounts.google.com") {
+      throw new Error("Supabase returned an unexpected Google authorization URL");
+    }
+    return authorizationUrl.toString();
   }
 
-  async requestPasswordReset(email: string, redirectTo: string) {
-    await this.supabaseClient.post("/auth/v1/recover", { email, redirect_to: redirectTo });
-  }
-
-  async updatePassword(accessToken: string, password: string) {
-    const { data } = await this.supabaseClient.put<SupabaseUser>("/auth/v1/user", { password }, {
+  async getSupabaseUser(accessToken: string) {
+    const { data } = await this.supabaseClient.get<SupabaseUser>("/auth/v1/user", {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    if (!data?.id) throw new Error("Password update failed");
+    if (!data?.id) throw new Error("Supabase did not return a user identity");
+    return this.normalizeSupabaseUser(data);
   }
 
   async createSessionToken(openId: string, options: { expiresInMs?: number; name?: string } = {}) {
@@ -153,7 +135,7 @@ class SDKServer {
       openId: identity.openId,
       name: identity.name || null,
       email: identity.email,
-      loginMethod: "email",
+      loginMethod: "google",
       role: "admin",
       lastSignedIn: new Date(),
     });
