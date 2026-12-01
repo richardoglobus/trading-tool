@@ -3,7 +3,7 @@ import { ENV } from "./env";
 const API_BASE = "https://api.derivws.com";
 const DEMO_SYMBOL = "1HZ100V";
 
-type DemoAccount = { id: string; account_type?: string; status?: string; currency?: string };
+type DemoAccount = { account_id: string; account_type?: string; status?: string; currency?: string; balance?: number };
 
 async function derivFetch(path: string, init: RequestInit = {}) {
   if (!ENV.derivPat || !ENV.derivAppId) throw new Error("Deriv credentials are not configured");
@@ -36,9 +36,9 @@ export async function getDemoWebSocketUrl(accountId: string) {
 export async function getDemoConnection() {
   const accounts = await listDemoAccounts();
   const account = accounts[0] as DemoAccount | undefined;
-  if (!account?.id) throw new Error("No Deriv demo account was returned for this PAT");
-  const websocketUrl = await getDemoWebSocketUrl(account.id);
-  return { accountId: account.id, currency: account.currency ?? "USD", websocketUrl, symbol: DEMO_SYMBOL };
+  if (!account?.account_id) throw new Error("No Deriv demo account was returned for this PAT");
+  const websocketUrl = await getDemoWebSocketUrl(account.account_id);
+  return { accountId: account.account_id, currency: account.currency ?? "USD", balance: account.balance ?? null, websocketUrl, symbol: DEMO_SYMBOL };
 }
 
 export async function getDemoBalance() {

@@ -1,4 +1,3 @@
-import { startGoogleLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback, useEffect, useMemo } from "react";
@@ -9,7 +8,6 @@ type UseAuthOptions = {
 };
 
 export function useAuth(options?: UseAuthOptions) {
-  // Start Google login only when we actually navigate, never during render.
   const { redirectOnUnauthenticated = false, redirectPath } = options ?? {};
   const utils = trpc.useUtils();
 
@@ -24,6 +22,20 @@ export function useAuth(options?: UseAuthOptions) {
     },
   });
 
+  const loginMutation = trpc.auth.login.useMutation({
+    onSuccess: (data) => {
+      utils.auth.me.setData(undefined, data.user ?? null);
+    },
+  });
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      await loginMutation.mutateAsync({ email, password });
+      await utils.auth.me.invalidate();
+    },
+    [loginMutation, utils],
+  );
+
   const logout = useCallback(async () => {
     try {
       await logoutMutation.mutateAsync();
@@ -36,12 +48,6 @@ export function useAuth(options?: UseAuthOptions) {
       }
       throw error;
     } finally {
-      // Clear the Preview auto-login token mirrored into sessionStorage, so
-      // header-based sessions (Safari ITP / WebView) are logged out too. The
-      // backend cookie is cleared by the logout mutation.
-      try {
-        sessionStorage.removeItem("manus-cookie");
-      } catch {}
       utils.auth.me.setData(undefined, null);
       await utils.auth.me.invalidate();
     }
@@ -68,24 +74,22 @@ export function useAuth(options?: UseAuthOptions) {
     if (state.user) return;
     if (typeof window === "undefined") return;
     if (redirectPath && window.location.pathname === redirectPath) return;
-
-    // Navigate at this moment only.
-    if (redirectPath) {
-      window.location.href = redirectPath;
-    } else {
-      startGoogleLogin();
-    }
+    if (redirectPath) window.location.href = redirectPath;
+    else window.location.href = "/login";
   }, [
     redirectOnUnauthenticated,
-    redirectPath,
     logoutMutation.isPending,
     meQuery.isLoading,
     state.user,
+    redirectPath,
   ]);
 
   return {
     ...state,
     refresh: () => meQuery.refetch(),
+    login,
+    loginError: loginMutation.error,
+    loginPending: loginMutation.isPending,
     logout,
   };
 }

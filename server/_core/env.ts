@@ -1,18 +1,20 @@
-// Platform values are read at use time. See the Webdev service/authentication skills.
+// Platform values are read at use time.
 export const ENV = {
-  get appId() { return process.env.MANUS_PROJECT_ID ?? ""; },
-  get cookieSecret() { return process.env.MANUS_JWT_SECRET ?? ""; },
-  get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
-  get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
-  // Preserve the legacy hint when supplied; otherwise roles remain application data.
-  get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },
+  // Self-hosted login: the single admin account, defined by protected settings.
   get adminEmail() { return process.env.TICKWISE_ADMIN_EMAIL ?? ""; },
+  get adminPassword() { return process.env.TICKWISE_ADMIN_PASSWORD ?? ""; },
+  get adminPasswordHash() { return process.env.TICKWISE_ADMIN_PASSWORD_HASH ?? ""; },
+  get sessionSecret() { return process.env.TICKWISE_SESSION_SECRET ?? ""; },
+  // Live trading is opt-in twice: a protected server setting must hold the
+  // account's own Deriv API token, and TICKWISE_LIVE_TRADING must be "1".
+  // Without both, every bot stays in demo mode.
+  get derivToken() { return process.env.TICKWISE_DERIV_API_TOKEN ?? ""; },
+  get liveTradingEnabled() { return process.env.TICKWISE_LIVE_TRADING === "1"; },
   get isProduction() { return process.env.NODE_ENV === "production"; },
-  get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
-  get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
-  get supabaseUrl() { return process.env.SUPABASE_URL ?? ""; },
-  get supabasePublishableKey() { return process.env.SUPABASE_PUBLISHABLE_KEY ?? ""; },
-  get publicUrl() { return process.env.TICKWISE_PUBLIC_URL ?? "https://tickwise-trading-tool.onrender.com"; },
-  get derivAppId() { return process.env.DERIV_APP_ID ?? ""; },
-  get derivPat() { return process.env.DERIV_PAT ?? ""; },
+  // LOCAL PREVIEW ONLY: with NODE_ENV=development AND TICKWISE_DEV_BYPASS=1,
+  // the auth gate is bypassed so the dashboard can be inspected without
+  // configured credentials. This can never activate in production deploys.
+  get devBypass() {
+    return process.env.NODE_ENV !== "production" && process.env.TICKWISE_DEV_BYPASS === "1";
+  },
 };
