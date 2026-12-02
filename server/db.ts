@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, workspaceState } from "../drizzle/schema";
 import { isAllowlistedAdminEmail } from "./_core/admin";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -86,6 +86,19 @@ export async function getUserByOpenId(openId: string) {
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
 
   return result.length > 0 ? result[0] : undefined;
+}
+
+export async function readWorkspaceState(owner: string): Promise<Record<string, unknown> | null> {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace sync needs a configured DATABASE_URL.");
+  const rows = await db.select({ payload: workspaceState.payload }).from(workspaceState).where(eq(workspaceState.owner, owner)).limit(1);
+  return rows[0]?.payload ?? null;
+}
+
+export async function writeWorkspaceState(owner: string, payload: Record<string, unknown>): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("Workspace sync needs a configured DATABASE_URL.");
+  await db.insert(workspaceState).values({ owner, payload }).onDuplicateKeyUpdate({ set: { payload, updatedAt: new Date() } });
 }
 
 // TODO: add feature queries here as your schema grows.

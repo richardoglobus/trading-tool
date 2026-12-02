@@ -14,10 +14,11 @@ import {
   ShieldCheck,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BotLab } from "@/components/BotLab";
 import { MarketScanner, type Market } from "@/components/MarketScanner";
 import { PositionsPanel } from "@/components/PositionsPanel";
+import { TradeDock, type DockHistory, type DockPosition } from "@/components/TradeDock";
 import { CandleChart } from "@/components/market/CandleChart";
 import { DigitBars } from "@/components/market/DigitBars";
 import { SignalPill } from "@/components/market/SignalPill";
@@ -27,6 +28,7 @@ import { useBots } from "@/hooks/useBots";
 import { useDerivFeed } from "@/hooks/useDerivFeed";
 import { useMarketScanner } from "@/hooks/useMarketScanner";
 import { usePaperTrader } from "@/hooks/usePaperTrader";
+import { useWorkspaceSync } from "@/hooks/useWorkspaceSync";
 import { TIMEFRAMES, type TimeframeSeconds } from "@/lib/candles";
 import { crossoverDirection, evenOdd, formatPrice, formatTime, smaFromTicks } from "@/lib/indicators";
 
@@ -66,16 +68,24 @@ const RUN_BOUNDS = {
 };
 
 const FAVORITES_KEY = "tickwise.favorites.v1";
+const VIEW_KEY = "tickwise.view.v1";
+
+function savedView() {
+  try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>; }
+  catch { return {}; }
+}
 
 export default function Home() {
-  const [symbol, setSymbol] = useState("1HZ100V");
-  const [windowSize, setWindowSize] = useState(100);
+  const [symbol, setSymbol] = useState(() => typeof savedView().symbol === "string" ? savedView().symbol as string : "1HZ100V");
+  const [windowSize, setWindowSize] = useState(() => typeof savedView().windowSize === "number" ? savedView().windowSize as number : 100);
   const [runConfig, setRunConfig] = useState({ stake: 10, payout: 90, duration: 5, stopLoss: 50, bankroll: 100 });
   const [autoRun, setAutoRun] = useState(false);
-  const [candleTf, setCandleTf] = useState<TimeframeSeconds>(60);
+  const [candleTf, setCandleTf] = useState<TimeframeSeconds>(() => typeof savedView().candleTf === "number" ? savedView().candleTf as TimeframeSeconds : 60);
   const [showSma, setShowSma] = useState(true);
   const [balanceInput, setBalanceInput] = useState("");
   const [riskPercent, setRiskPercent] = useState(1);
+  const [takeProfitPrice, setTakeProfitPrice] = useState("");
+  const [stopLossPrice, setStopLossPrice] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]") as unknown;
@@ -100,7 +110,12 @@ export default function Home() {
   );
   const scanner = useMarketScanner(SCANNER_SYMBOLS);
   const bots = useBots(scanner.ticksBySymbol);
-  const paper = usePaperTrader(ticks, { ...runConfig, autoTrade: autoRun });
+  const paper = usePaperTrader(ticks, {
+    ...runConfig,
+    autoTrade: autoRun,
+    takeProfitPrice: takeProfitPrice.trim() ? Number(takeProfitPrice) : undefined,
+    stopLossPrice: stopLossPrice.trim() ? Number(stopLossPrice) : undefined,
+  });
 
   const latest = ticks[ticks.length - 1];
   const precision = latest?.precision ?? 2;
@@ -122,6 +137,94 @@ export default function Home() {
       ? (enteredBalance * riskPercent) / 100
       : null;
   const canApplyRiskBudget = riskBudget !== null && riskBudget >= 0.35 && !paper.state.running;
+
+  const restoreWorkspace = useCallback((saved: Record<string, unknown>) => {
+    if (Array.isArray(saved.favorites)) {
+      const next = saved.favorites.filter((item): item is string => typeof item === "string" && MARKETS.some((market) => market.symbol === item));
+      setFavorites(next);
+      try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(next)); } catch {}
+    }
+    if (typeof saved.symbol === "string" && MARKETS.some((market) => market.symbol === saved.symbol)) setSymbol(saved.symbol);
+    if ([100, 300, 500, 1000].includes(saved.windowSize as number)) setWindowSize(saved.windowSize as number);
+    if (TIMEFRAMES.some((tf) => tf.seconds === saved.candleTf)) setCandleTf(saved.candleTf as TimeframeSeconds);
+    if (saved.runConfig && typeof saved.runConfig === "object") setRunConfig((current) => ({ ...current, ...(saved.runConfig as Partial<typeof current>) }));
+    if (typeof saved.takeProfitPrice === "string") setTakeProfitPrice(saved.takeProfitPrice);
+    if (typeof saved.stopLossPrice === "string") setStopLossPrice(saved.stopLossPrice);
+    if (saved.paperState && typeof saved.paperState === "object") paper.restore(saved.paperState as typeof paper.state);
+    if (Array.isArray(saved.bots) && saved.botStates && typeof saved.botStates === "object") {
+      bots.restoreWorkspace(saved.bots as typeof bots.bots, saved.botStates as typeof bots.states);
+    }
+  }, [bots.restoreWorkspace, paper.restore]);
+
+  const syncStatus = useWorkspaceSync({
+    favorites,
+    symbol,
+    windowSize,
+    candleTf,
+    runConfig,
+    takeProfitPrice,
+    stopLossPrice,
+    paperState: { ...paper.state, running: false, pending: null },
+    bots: bots.bots,
+    botStates: Object.fromEntries(Object.entries(bots.states).map(([id, state]) => [id, {
+      running: false,
+      pending: null,
+      wins: state.wins,
+      losses: state.losses,
+      ties: state.ties,
+      net: state.net,
+      tradesOpened: state.tradesOpened,
+      lastResult: state.lastResult,
+      bankroll: state.bankroll,
+      currentStake: state.currentStake,
+      history: state.history,
+    }])),
+  }, restoreWorkspace);
+
+  const dockPositions: DockPosition[] = [];
+  const addDockPosition = (source: string, marketSymbol: string, state: typeof paper.state) => {
+    if (!state.pending) return;
+    dockPositions.push({
+      source,
+      symbol: MARKETS.find((market) => market.symbol === marketSymbol)?.short ?? marketSymbol,
+      direction: state.pending.direction,
+      entry: state.pending.entry,
+      stake: state.pending.stake,
+      remaining: state.pending.resolution === "live" ? -1 : state.pending.remaining,
+      currentPrice: (marketSymbol === symbol ? ticks : scanner.ticksBySymbol[marketSymbol] ?? []).slice(-1)[0]?.quote ?? null,
+    });
+  };
+  addDockPosition("MANUAL", symbol, paper.state);
+  for (const bot of bots.bots) addDockPosition(bot.name, bot.market, bots.states[bot.id] ?? paper.state);
+  const dockHistory: DockHistory[] = [
+    ...paper.state.history.map((trade) => ({ ...trade, source: "MANUAL", symbol: MARKETS.find((market) => market.symbol === symbol)?.short ?? symbol })),
+    ...bots.bots.flatMap((bot) => (bots.states[bot.id]?.history ?? []).map((trade) => ({ ...trade, source: bot.name, symbol: MARKETS.find((market) => market.symbol === bot.market)?.short ?? bot.market }))),
+  ].sort((a, b) => b.epoch - a.epoch);
+  const chartTradeLevels: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string }[] = [];
+  const addChartTrade = (id: string, source: string, marketSymbol: string, state: typeof paper.state) => {
+    const pending = state.pending;
+    if (!pending || marketSymbol !== symbol) return;
+    const currentQuote = latest?.quote;
+    const projected = pending.resolution === "live"
+      ? "LIVE"
+      : currentQuote !== undefined && (pending.direction === "rise" ? currentQuote > pending.entry : currentQuote < pending.entry)
+        ? `+$${(pending.stake * pending.payout / 100).toFixed(2)}`
+        : `−$${pending.stake.toFixed(2)}`;
+    chartTradeLevels.push({
+      id,
+      source,
+      direction: pending.direction,
+      entry: pending.entry,
+      ...(pending.origin === "manual" ? { takeProfitPrice: pending.takeProfitPrice, stopLossPrice: pending.stopLossPrice } : {}),
+      pnlLabel: projected,
+    });
+  };
+  addChartTrade("manual", "MANUAL", symbol, paper.state);
+  for (const bot of bots.bots) addChartTrade(bot.id, bot.name, bot.market, bots.states[bot.id] ?? paper.state);
+
+  useEffect(() => {
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify({ symbol, windowSize, candleTf })); } catch {}
+  }, [symbol, windowSize, candleTf]);
 
   const updateRunConfig = (field: keyof typeof RUN_BOUNDS, value: number) => {
     const [minimum, maximum] = RUN_BOUNDS[field];
@@ -207,6 +310,7 @@ export default function Home() {
             showSma={showSma}
             history={history}
             loadingHistory={status === "live" && history.length === 0 && TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history === true}
+            tradeLevels={chartTradeLevels}
           />
           <div className="chart-footer"><span><Clock3 size={13} />Last update {formatTime(latest?.epoch)}</span><span>Public Deriv stream · {TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history ? "historical candles + live ticks" : "live ticks"}</span></div>
         </section>
@@ -383,6 +487,27 @@ export default function Home() {
           <a href="https://developers.deriv.com/docs/data/ticks/" target="_blank" rel="noreferrer">Deriv public tick API <span>↗</span></a>
         </footer>
       </div>
+      <TradeDock
+        market={selectedMarket.short}
+        price={latest?.quote}
+        precision={precision}
+        stake={runConfig.stake}
+        duration={runConfig.duration}
+        takeProfit={takeProfitPrice}
+        stopLoss={stopLossPrice}
+        onStake={(value) => updateRunConfig("stake", value)}
+        onDuration={(value) => updateRunConfig("duration", value)}
+        onTakeProfit={setTakeProfitPrice}
+        onStopLoss={setStopLossPrice}
+        onBuy={() => paper.openManual("rise")}
+        onSell={() => paper.openManual("fall")}
+        canTrade={signalReady}
+        pending={paper.state.pending !== null}
+        positions={dockPositions}
+        history={dockHistory}
+        syncStatus={syncStatus}
+        onViewPositions={() => document.getElementById("positions-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+      />
     </main>
   );
 }

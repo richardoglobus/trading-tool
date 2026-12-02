@@ -356,6 +356,19 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     [persist],
   );
 
+  const restoreWorkspace = useCallback((savedBots: BotConfig[], savedStates: Record<string, EngineState>) => {
+    const safeStates = Object.fromEntries(Object.entries(savedStates).map(([id, state]) => [id, {
+      ...state,
+      running: false,
+      pending: null,
+    }]));
+    botsRef.current = savedBots;
+    statesRef.current = safeStates;
+    setBots(savedBots);
+    setStates(safeStates);
+    persist();
+  }, [persist]);
+
   const totals = bots.reduce(
     (acc, bot) => {
       const state = states[bot.id];
@@ -388,5 +401,6 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     stopBot,
     resetBot,
     updateBot,
+    restoreWorkspace,
   };
 }

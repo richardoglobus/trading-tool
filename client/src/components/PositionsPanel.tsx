@@ -106,14 +106,14 @@ export function PositionsPanel({
   const marginLevel = margin > 0 ? (equity / margin) * 100 : null;
 
   return (
-    <section className="panel positions-panel">
+    <section id="positions-panel" className="panel positions-panel">
       <div className="panel-heading">
         <div><span className="panel-kicker">TRADE SCREEN</span><h2>Positions & history</h2></div>
         <span className={`sim-tag ${mode === "live" ? "sim-tag-live" : ""}`}><span />{mode === "live" ? "REAL" : "DEMO"}</span>
       </div>
 
       <div className="account-strip">
-        <div><span>BALANCE</span><strong>{balance.toFixed(2)}</strong><small>USD{mode === "live" ? " · real" : " · demo"}</small></div>
+        <div><span>BALANCE</span><strong>{balance.toFixed(2)}</strong><small>{mode === "live" ? "USD · real account" : "USD · settles on close"}</small></div>
         <div><span>EQUITY</span><strong className={equity >= balance ? "result-green" : "result-red"}>{equity.toFixed(2)}</strong><small>balance + open P/L</small></div>
         <div><span>MARGIN</span><strong>{margin.toFixed(2)}</strong><small>open stakes</small></div>
         <div><span>FREE MARGIN</span><strong>{freeMargin.toFixed(2)}</strong><small>available to trade</small></div>

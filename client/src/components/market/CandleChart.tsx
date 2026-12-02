@@ -25,6 +25,7 @@ type Props = {
   /** Historical candles loaded from the feed (for M1…H1 views). */
   history?: { epoch: number; open: number; high: number; low: number; close: number }[];
   loadingHistory?: boolean;
+  tradeLevels?: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string }[];
 };
 
 /**
@@ -33,7 +34,7 @@ type Props = {
  * - click-drag pans back through history
  * - +/- buttons zoom, ⟳ snaps back to the newest candle
  */
-export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false }: Props) {
+export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, tradeLevels = [] }: Props) {
   const live = useMemo(() => buildCandles(ticks, bucketSeconds), [ticks, bucketSeconds]);
   const all = useMemo(() => mergeHistory(history, live), [history, live]);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -110,6 +111,11 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
       min = Math.min(min, ...smaValues);
       max = Math.max(max, ...smaValues);
     }
+  }
+  if (tradeLevels.length) {
+    const tradePrices = tradeLevels.flatMap((trade) => [trade.entry, trade.takeProfitPrice, trade.stopLossPrice]).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    min = Math.min(min, ...tradePrices);
+    max = Math.max(max, ...tradePrices);
   }
   const pad = (max - min) * 0.06 || Math.max(1e-6, max * 0.001);
   min -= pad;
@@ -209,6 +215,20 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
             <path d={smaPath(slowLine)} fill="none" stroke="#76d9c2" strokeWidth="1.3" opacity="0.9" />
           </>
         )}
+
+        {tradeLevels.flatMap((trade) => [
+          { name: `${trade.direction === "rise" ? "BUY" : "SELL"} · ${trade.source}${trade.pnlLabel ? ` ${trade.pnlLabel}` : ""}`, value: trade.entry, color: trade.direction === "rise" ? "#56a8ff" : "#ff9a69", dash: "6 3", id: `${trade.id}-entry` },
+          ...(trade.takeProfitPrice === undefined ? [] : [{ name: "TP", value: trade.takeProfitPrice, color: "#26a69a", dash: "5 4", id: `${trade.id}-tp` }]),
+          ...(trade.stopLossPrice === undefined ? [] : [{ name: "SL", value: trade.stopLossPrice, color: "#ef5350", dash: "5 4", id: `${trade.id}-sl` }]),
+        ].map((level) => (
+          <g key={level.id}>
+            <line x1="0" x2={PLOT_W} y1={y(level.value)} y2={y(level.value)} stroke={level.color} strokeWidth="1.5" strokeDasharray={level.dash} opacity=".95" />
+            <rect x="4" y={y(level.value) - 10} width={Math.min(PLOT_W - 8, level.name.length * 6.4 + 8)} height="15" rx="2" fill="#07100b" opacity=".94" />
+            <text x="8" y={y(level.value) + 1.5} fill={level.color} fontSize="10" fontWeight="700" fontFamily="var(--mono)">{level.name} {fmt(level.value)}</text>
+            <rect x={PLOT_W + 2} y={y(level.value) - 9} width={PRICE_W - 6} height="17" rx="2" fill={level.color} />
+            <text x={PLOT_W + 6} y={y(level.value) + 3.5} fill="#04140f" fontSize="10.5" fontWeight="700" fontFamily="var(--mono)">{fmt(level.value)}</text>
+          </g>
+        )))}
 
         {atLatest && (
           <>

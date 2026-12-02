@@ -119,6 +119,12 @@ export function usePaperTrader(ticks: Tick[], config: TradeConfig) {
     } catch {}
   }, [ticks]);
 
+  const restore = useCallback((saved: EngineState) => {
+    const restored = { ...saved, running: false, pending: null };
+    stateRef.current = restored;
+    setState(restored);
+  }, []);
+
   /** MT5-style manual SELL (fall) / BUY (rise) at the current price. */
   const openManual = useCallback(
     (direction: Exclude<Direction, "flat">) => {
@@ -130,5 +136,5 @@ export function usePaperTrader(ticks: Tick[], config: TradeConfig) {
     [ticks],
   );
 
-  return { state, stats: engineStats(state), start, stop, reset, openManual };
+  return { state, stats: engineStats(state), start, stop, reset, openManual, restore };
 }

@@ -38,6 +38,9 @@ export type PendingTrade = {
   placing?: boolean;
   /** How this trade was opened. */
   origin: "signal" | "manual";
+  /** Optional demo price triggers. Live fixed-expiry contracts do not enforce these. */
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
 };
 
 export type TradeMode = "demo" | "live";
@@ -75,6 +78,8 @@ export type TradeConfig = {
   maxStake?: number;
   /** When false the engine only resolves open trades — new ones come from the SELL/BUY buttons. */
   autoTrade?: boolean;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
 };
 
 export type EngineState = {
@@ -210,6 +215,13 @@ export function openManualTrade(
       lastResult: `Not enough balance — $${bankroll.toFixed(2)} left, this trade needs $${openStake.toFixed(2)}.`,
     };
   }
+  const validTakeProfit = config.takeProfitPrice !== undefined && Number.isFinite(config.takeProfitPrice)
+    && (direction === "rise" ? config.takeProfitPrice > tick.quote : config.takeProfitPrice < tick.quote);
+  const validStopLoss = config.stopLossPrice !== undefined && Number.isFinite(config.stopLossPrice)
+    && (direction === "rise" ? config.stopLossPrice < tick.quote : config.stopLossPrice > tick.quote);
+  if ((config.takeProfitPrice !== undefined && !validTakeProfit) || (config.stopLossPrice !== undefined && !validStopLoss)) {
+    return { ...state, lastResult: `TP/SL levels are on the wrong side of the ${direction === "rise" ? "BUY" : "SELL"} entry price.` };
+  }
   const live = config.mode === "live";
   const pending: PendingTrade = {
     direction,
@@ -220,6 +232,8 @@ export function openManualTrade(
     resolution: live ? "live" : "simulated",
     placing: live ? true : undefined,
     origin: "manual",
+    ...(validTakeProfit ? { takeProfitPrice: config.takeProfitPrice } : {}),
+    ...(validStopLoss ? { stopLossPrice: config.stopLossPrice } : {}),
   };
   return {
     ...state,
@@ -251,12 +265,29 @@ export function stepEngine(
     // Live contracts resolve through the Deriv API, not the tick stream.
     if (open.resolution === "live") return state;
 
+    const hitTakeProfit = open.takeProfitPrice !== undefined
+      && (open.direction === "rise" ? freshTick.quote >= open.takeProfitPrice : freshTick.quote <= open.takeProfitPrice);
+    const hitStopLoss = open.stopLossPrice !== undefined
+      && (open.direction === "rise" ? freshTick.quote <= open.stopLossPrice : freshTick.quote >= open.stopLossPrice);
+    if (hitTakeProfit || hitStopLoss) {
+      const outcome = hitTakeProfit ? "win" : "loss";
+      const delta = hitTakeProfit ? open.stake * (open.payout / 100) : -open.stake;
+      return applyOutcome(
+        state,
+        outcome,
+        delta,
+        config,
+        freshTick.quote,
+        freshTick.epoch,
+        hitTakeProfit ? "Take profit hit:" : "Stop loss hit:",
+      );
+    }
     const pending: PendingTrade = { ...open, remaining: open.remaining - 1 };
     if (pending.remaining > 0) return { ...state, pending };
 
     const { outcome, delta } = resolveTrade(pending, freshTick.quote);
     return applyOutcome(
-      { ...state, pending: null },
+      state,
       outcome,
       delta,
       config,

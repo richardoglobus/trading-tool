@@ -20,6 +20,7 @@ import {
   listPatAccounts,
 } from "./deriv";
 import { z } from "zod";
+import { readWorkspaceState, writeWorkspaceState } from "./db";
 
 const SYMBOL_PATTERN = /^[A-Z0-9]{3,20}$/;
 
@@ -109,10 +110,25 @@ export const derivRouter = router({
     }),
 });
 
+const workspaceRouter = router({
+  load: adminProcedure.query(async ({ ctx }) => ({
+    state: await readWorkspaceState(ctx.user.email ?? ctx.user.openId),
+  })),
+  save: adminProcedure
+    .input(z.object({ state: z.record(z.string(), z.unknown()) }))
+    .mutation(async ({ input, ctx }) => {
+      const encoded = JSON.stringify(input.state);
+      if (encoded.length > 1_000_000) throw new TRPCError({ code: "BAD_REQUEST", message: "Workspace data exceeds the 1 MB limit." });
+      await writeWorkspaceState(ctx.user.email ?? ctx.user.openId, input.state);
+      return { saved: true };
+    }),
+});
+
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
   deriv: derivRouter,
+  workspace: workspaceRouter,
   auth: router({
     me: publicProcedure.query(opts =>
       opts.ctx.user && ENV.devBypass ? opts.ctx.user : isAdminAccount(opts.ctx.user) ? opts.ctx.user : null,

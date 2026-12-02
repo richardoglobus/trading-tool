@@ -1,0 +1,82 @@
+import { ArrowDownRight, ArrowUpRight, History, Layers3, X } from "lucide-react";
+import { useState } from "react";
+import type { TradeRecord } from "@/lib/paperEngine";
+import { formatPrice } from "@/lib/indicators";
+
+export type DockPosition = {
+  source: string;
+  symbol: string;
+  direction: "rise" | "fall";
+  entry: number;
+  stake: number;
+  remaining: number;
+  currentPrice: number | null;
+};
+export type DockHistory = TradeRecord & { source: string; symbol: string };
+
+type Props = {
+  market: string;
+  price?: number;
+  precision: number;
+  stake: number;
+  duration: number;
+  takeProfit: string;
+  stopLoss: string;
+  onStake: (value: number) => void;
+  onDuration: (value: number) => void;
+  onTakeProfit: (value: string) => void;
+  onStopLoss: (value: string) => void;
+  onBuy: () => void;
+  onSell: () => void;
+  canTrade: boolean;
+  pending: boolean;
+  positions: DockPosition[];
+  history: DockHistory[];
+  syncStatus: string;
+  onViewPositions: () => void;
+};
+
+export function TradeDock(props: Props) {
+  const [showTrades, setShowTrades] = useState(false);
+  return (
+    <aside className="trade-dock" aria-label="Quick trade and positions">
+      {showTrades && (
+        <div className="trade-dock-sheet">
+          <div className="trade-dock-sheet-head">
+            <div><span className="panel-kicker">TRADE TERMINAL</span><strong>Open positions & recent history</strong></div>
+            <button type="button" className="dock-close" aria-label="Close trade details" onClick={() => setShowTrades(false)}><X size={16} /></button>
+          </div>
+          <div className="dock-list-title"><Layers3 size={13} /> OPEN POSITIONS <span>{props.positions.length}</span></div>
+          {props.positions.length ? props.positions.map((position, index) => (
+            <div className="dock-position-row" key={`${position.source}-${index}`}>
+              <span className={position.direction === "rise" ? "dir-buy" : "dir-sell"}>{position.direction === "rise" ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{position.direction === "rise" ? "BUY" : "SELL"}</span>
+              <strong>{position.symbol} · ${position.stake.toFixed(2)}</strong>
+              <small>{formatPrice(position.entry, props.precision)} → {formatPrice(position.currentPrice ?? undefined, props.precision)} · {position.remaining < 0 ? "settling" : `${position.remaining} ticks`}</small>
+            </div>
+          )) : <p className="dock-empty">No open positions.</p>}
+          <div className="dock-list-title"><History size={13} /> RECENT CLOSED TRADES <span>{props.history.length}</span></div>
+          {props.history.length ? props.history.slice(0, 5).map((trade, index) => (
+            <div className="dock-history-row" key={`${trade.source}-${trade.epoch}-${index}`}>
+              <span className={`trade-outcome ${trade.outcome}`}>{trade.outcome.toUpperCase()}</span>
+              <strong>{trade.symbol} · ${trade.stake.toFixed(2)}</strong>
+              <small className={trade.delta >= 0 ? "result-green" : "result-red"}>{trade.delta >= 0 ? "+" : "−"}${Math.abs(trade.delta).toFixed(2)}</small>
+            </div>
+          )) : <p className="dock-empty">Settled trades will show here.</p>}
+          <button type="button" className="dock-full-history" onClick={props.onViewPositions}>Open full trade screen</button>
+          <p className="dock-sync-status">{props.syncStatus}</p>
+        </div>
+      )}
+      <div className="trade-dock-main">
+        <div className="dock-market"><span className="panel-kicker">{props.market}</span><strong>{formatPrice(props.price, props.precision)}</strong><small>DEMO · {props.pending ? "position open" : "ready"}</small></div>
+        <label className="dock-field">LOTS<input disabled={props.pending} type="number" min="0.01" max="100" step="0.01" value={(props.stake / 10).toFixed(2)} onChange={(event) => props.onStake(Number(event.target.value) * 10)} /></label>
+        <label className="dock-field">EXPIRY<select disabled={props.pending} value={props.duration} onChange={(event) => props.onDuration(Number(event.target.value))}><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option><option value={20}>20 ticks</option></select></label>
+        <label className="dock-field dock-level">TP PRICE<input disabled={props.pending} aria-label="Take profit price" inputMode="decimal" placeholder="Optional" value={props.takeProfit} onChange={(event) => props.onTakeProfit(event.target.value)} /></label>
+        <label className="dock-field dock-level">SL PRICE<input disabled={props.pending} aria-label="Stop loss price" inputMode="decimal" placeholder="Optional" value={props.stopLoss} onChange={(event) => props.onStopLoss(event.target.value)} /></label>
+        <button type="button" className="trade-sell dock-trade-button" disabled={!props.canTrade || props.pending} onClick={props.onSell}><span>SELL</span><strong>{formatPrice(props.price, props.precision)}</strong></button>
+        <button type="button" className="trade-buy dock-trade-button" disabled={!props.canTrade || props.pending} onClick={props.onBuy}><span>BUY</span><strong>{formatPrice(props.price, props.precision)}</strong></button>
+        <button type="button" className={`dock-positions ${showTrades ? "active" : ""}`} onClick={() => setShowTrades((current) => !current)}><Layers3 size={16} /><span>Positions</span><b>{props.positions.length}</b></button>
+      </div>
+      <p className="dock-risk-note">Demo manual TP/SL triggers on price ticks. Current live Rise/Fall bot orders do not attach these levels.</p>
+    </aside>
+  );
+}
