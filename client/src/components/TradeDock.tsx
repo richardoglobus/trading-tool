@@ -30,6 +30,11 @@ type Props = {
   onSell: () => void;
   canTrade: boolean;
   pending: boolean;
+  tradeStatus: string;
+  manualBalance: number;
+  manualEquity: number;
+  manualNet: number;
+  manualFloatingPL: number;
   positions: DockPosition[];
   history: DockHistory[];
   syncStatus: string;
@@ -66,6 +71,12 @@ export function TradeDock(props: Props) {
           <p className="dock-sync-status">{props.syncStatus}</p>
         </div>
       )}
+      <div className="trade-dock-account" aria-label="Demo account progress">
+        <div><span>MANUAL ACCOUNT · DEMO</span><strong>${props.manualBalance.toFixed(2)}</strong></div>
+        <div title="Demo equity estimate: balance plus estimated open profit/loss"><span>EQUITY · EST</span><strong className={props.manualEquity >= props.manualBalance ? "result-green" : "result-red"}>${props.manualEquity.toFixed(2)}</strong></div>
+        <div title="Estimated open profit/loss from the current tick"><span>OPEN P/L · EST</span><strong className={props.manualFloatingPL >= 0 ? "result-green" : "result-red"}>{props.manualFloatingPL >= 0 ? "+" : "−"}${Math.abs(props.manualFloatingPL).toFixed(2)}</strong></div>
+        <div><span>NET P/L</span><strong className={props.manualNet >= 0 ? "result-green" : "result-red"}>{props.manualNet >= 0 ? "+" : "−"}${Math.abs(props.manualNet).toFixed(2)}</strong></div>
+      </div>
       <div className="trade-dock-main">
         <div className="dock-market"><span className="panel-kicker">{props.market}</span><strong>{formatPrice(props.price, props.precision)}</strong><small>DEMO · {props.pending ? "position open" : "ready"}</small></div>
         <label className="dock-field">LOTS<input disabled={props.pending} type="number" min="0.01" max="100" step="0.01" value={(props.stake / 10).toFixed(2)} onChange={(event) => props.onStake(Number(event.target.value) * 10)} /></label>
@@ -76,7 +87,8 @@ export function TradeDock(props: Props) {
         <button type="button" className="trade-buy dock-trade-button" disabled={!props.canTrade || props.pending} onClick={props.onBuy}><span>BUY</span><strong>{formatPrice(props.price, props.precision)}</strong></button>
         <button type="button" className={`dock-positions ${showTrades ? "active" : ""}`} onClick={() => setShowTrades((current) => !current)}><Layers3 size={16} /><span>Positions</span><b>{props.positions.length}</b></button>
       </div>
-      <p className="dock-risk-note">Demo manual TP/SL triggers on price ticks. Current live Rise/Fall bot orders do not attach these levels.</p>
+      <p className="dock-trade-status" role="status">{props.tradeStatus}</p>
+      <p className="dock-risk-note">Manual Buy/Sell is demo only. Live mode applies to bots after confirmation. Demo TP/SL triggers on price ticks.</p>
     </aside>
   );
 }

@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  ShieldAlert,
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -86,6 +87,8 @@ export default function Home() {
   const [riskPercent, setRiskPercent] = useState(1);
   const [takeProfitPrice, setTakeProfitPrice] = useState("");
   const [stopLossPrice, setStopLossPrice] = useState("");
+  const [showLiveConfirm, setShowLiveConfirm] = useState(false);
+  const [liveConfirmText, setLiveConfirmText] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]") as unknown;
@@ -126,6 +129,21 @@ export default function Home() {
   const { even: evens, odd: odds } = evenOdd(prices);
   const selectedMarket = MARKETS.find((market) => market.symbol === symbol) ?? MARKETS[0];
   const signalReady = status === "live" && ticks.length >= 20;
+  const manualTradeReady = status === "live" && Boolean(latest && Number.isFinite(latest.quote));
+  const liveBotsRunning = bots.bots.some((bot) => bots.states[bot.id]?.running);
+  const liveBlockedReason = !bots.derivStatus
+    ? bots.derivStatusLoading
+      ? "Checking the live-trading server settings…"
+      : "The server did not report live-trading status."
+    : !bots.derivStatus.liveEnabled || !bots.derivStatus.tokenConfigured
+      ? "The server needs TICKWISE_LIVE_TRADING=1 and a Deriv API token in its protected settings."
+      : !bots.derivStatus.authorized
+        ? `The server could not authorize your Deriv credentials. ${bots.derivStatus.authorizationError ?? "Check the token and account scopes."}`
+        : null;
+  const selectedAccountBalance = bots.selectedAccount?.balance ?? bots.derivStatus?.balance ?? null;
+  const selectedAccountLabel = bots.selectedAccount
+    ? `${bots.selectedAccount.isDemo ? "DEMO" : "REAL"} · ${bots.selectedAccount.id}`
+    : bots.derivStatus?.patMode ? "Deriv account" : "Deriv account";
 
   // Risk calculator math (hypothetical values, browser-only)
   const potentialWin = runConfig.stake * (runConfig.payout / 100);
@@ -221,6 +239,13 @@ export default function Home() {
   };
   addChartTrade("manual", "MANUAL", symbol, paper.state);
   for (const bot of bots.bots) addChartTrade(bot.id, bot.name, bot.market, bots.states[bot.id] ?? paper.state);
+  const manualFloatingPL = paper.state.pending && latest
+    ? (paper.state.pending.direction === "rise" ? latest.quote > paper.state.pending.entry : latest.quote < paper.state.pending.entry)
+      ? paper.state.pending.stake * paper.state.pending.payout / 100
+      : -paper.state.pending.stake
+    : 0;
+  const manualBalance = paper.state.bankroll ?? runConfig.bankroll;
+  const manualEquity = manualBalance + manualFloatingPL;
 
   useEffect(() => {
     try { localStorage.setItem(VIEW_KEY, JSON.stringify({ symbol, windowSize, candleTf })); } catch {}
@@ -246,12 +271,51 @@ export default function Home() {
           <span className="brand-product">DERIV MARKET LAB</span>
         </div>
         <div className="topbar-right">
+          <div className="top-account-control" title={selectedAccountLabel}>
+            {bots.derivAccounts.length > 1 ? (
+              <select aria-label="Deriv trading account" value={bots.selectedAccount?.id ?? ""} onChange={(event) => bots.selectAccount(event.target.value)}>
+                {bots.derivAccounts.map((account) => (
+                  <option key={account.id} value={account.id}>{account.isDemo ? "DEMO" : "REAL"} · {account.id}</option>
+                ))}
+              </select>
+            ) : <span className="top-account-label">{bots.selectedAccount?.isDemo ? "DERIV DEMO" : "DERIV"}</span>}
+            <span className="top-account-balance"><small>BALANCE</small><strong>{selectedAccountBalance === null ? "—" : `$${selectedAccountBalance.toFixed(2)}`}</strong></span>
+          </div>
+          <button
+            type="button"
+            className={`live-icon-button ${bots.mode === "live" ? "live-icon-active" : ""}`}
+            aria-label={bots.mode === "live" ? "Switch bots to demo mode" : "Open live trading confirmation"}
+            disabled={bots.mode === "live" && liveBotsRunning}
+            title={bots.mode === "live" ? liveBotsRunning ? "Stop live bots in Automation Lab before switching modes" : "Live mode active · click to switch to demo" : "Enable live trading · confirmation required"}
+            onClick={() => bots.mode === "live" ? bots.setMode("demo") : setShowLiveConfirm(true)}
+          ><ShieldAlert size={16} /><span>LIVE</span></button>
           <span className="private-feed-label"><span className="public-feed-dot" />PRIVATE ADMIN</span>
           <StatusBadge status={status} />
           <span className="admin-email" title={user?.email ?? "Signed-in administrator"}>{user?.email}</span>
           <button type="button" className="sign-out-button" onClick={() => void signOutAdmin()} aria-label="Sign out" title="Sign out"><LogOut size={14} /><span>Sign out</span></button>
         </div>
       </header>
+
+      {showLiveConfirm && (
+        <div className="live-confirm-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setShowLiveConfirm(false); setLiveConfirmText(""); } }}>
+          <div className="live-confirm" role="alertdialog" aria-modal="true" aria-label="Confirm live trading">
+            <div className="live-confirm-head"><ShieldAlert size={17} /><strong>Switch bots to LIVE trading?</strong></div>
+            <ul className="live-confirm-list">
+              <li>Bots will place real Rise/Fall contracts on <strong>{selectedAccountLabel}</strong>{selectedAccountBalance === null ? "" : ` with $${selectedAccountBalance.toFixed(2)} balance`}.</li>
+              <li>Trades use real money. Synthetic indices are random; demo results do not predict live results.</li>
+              <li>The fixed manual Buy/Sell dock remains demo-only; this switch enables live bot orders.</li>
+              <li>Server caps: max ${bots.derivStatus?.maxStake ?? 50} per trade and {bots.derivStatus?.maxDurationTicks ?? 10} ticks expiry.</li>
+              {liveBlockedReason && <li className="live-confirm-blocked"><CircleAlert size={13} />{liveBlockedReason}</li>}
+            </ul>
+            <label htmlFor="live-confirm-input">Type <strong>LIVE</strong> to confirm</label>
+            <input id="live-confirm-input" value={liveConfirmText} onChange={(event) => setLiveConfirmText(event.target.value)} placeholder="LIVE" autoComplete="off" />
+            <div className="live-confirm-actions">
+              <button type="button" className="button-quiet" onClick={() => { setShowLiveConfirm(false); setLiveConfirmText(""); }}>Cancel</button>
+              <button type="button" className="button-danger" disabled={liveConfirmText.trim().toUpperCase() !== "LIVE" || Boolean(liveBlockedReason)} onClick={() => { bots.setMode("live"); setShowLiveConfirm(false); setLiveConfirmText(""); }}>Enable live trading</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="page-content">
         <section className="intro-row">
@@ -260,7 +324,7 @@ export default function Home() {
             <h1>Scan the markets.<br /><span>Let the bots test it.</span></h1>
             <p className="intro-copy">Watch every index at once, read the ticks behind the strategy, and let automated bots test the rules — demo first, live only when you choose.</p>
           </div>
-          <div className="mode-note"><ShieldCheck size={17} /><div><strong>{bots.mode === "live" ? "LIVE MODE ACTIVE" : "DEMO MODE"}</strong><span>{bots.mode === "live" ? "Real contracts are placed through the server API." : "No order is ever sent to Deriv."}</span></div></div>
+          <div className="mode-note"><ShieldCheck size={17} /><div><strong>{bots.mode === "live" ? "LIVE BOT MODE ACTIVE" : "DEMO MODE"}</strong><span>{bots.mode === "live" ? "Bots place real contracts; the manual trade dock remains demo." : "No order is ever sent to Deriv."}</span></div></div>
         </section>
 
         <section className="market-toolbar panel">
@@ -366,7 +430,7 @@ export default function Home() {
               <label>Expiry <span><select aria-label="Hypothetical expiry in ticks" value={runConfig.duration} disabled={paper.state.running} onChange={(event) => updateRunConfig("duration", Number(event.target.value))}><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option><option value={20}>20 ticks</option></select></span></label>
             </div>
             <div className="trade-bar">
-              <button type="button" className="trade-sell" disabled={!signalReady} onClick={() => paper.openManual("fall")}>
+              <button type="button" className="trade-sell" disabled={!manualTradeReady || paper.state.pending !== null} onClick={() => paper.openManual("fall")}>
                 <span>SELL</span><strong>{formatPrice(latest?.quote, precision)}</strong>
               </button>
               <div className="trade-bar-mid">
@@ -387,7 +451,7 @@ export default function Home() {
                 </div>
                 <small>stake ${runConfig.stake.toFixed(2)} · {runConfig.duration} ticks</small>
               </div>
-              <button type="button" className="trade-buy" disabled={!signalReady} onClick={() => paper.openManual("rise")}>
+              <button type="button" className="trade-buy" disabled={!manualTradeReady || paper.state.pending !== null} onClick={() => paper.openManual("rise")}>
                 <span>BUY</span><strong>{formatPrice(latest?.quote, precision)}</strong>
               </button>
             </div>
@@ -436,8 +500,9 @@ export default function Home() {
           totals={bots.totals}
           mode={bots.mode}
           derivStatus={bots.derivStatus}
-          derivStatusLoading={bots.derivStatusLoading}
           onModeChange={bots.setMode}
+          onRequestLive={() => setShowLiveConfirm(true)}
+          liveBlockedReason={liveBlockedReason}
           derivAccounts={bots.derivAccounts}
           selectedAccount={bots.selectedAccount}
           onAccountChange={bots.selectAccount}
@@ -501,8 +566,13 @@ export default function Home() {
         onStopLoss={setStopLossPrice}
         onBuy={() => paper.openManual("rise")}
         onSell={() => paper.openManual("fall")}
-        canTrade={signalReady}
+        canTrade={manualTradeReady}
         pending={paper.state.pending !== null}
+        tradeStatus={!manualTradeReady ? status === "live" ? "Waiting for the first market quote…" : `Market feed ${status}; manual orders unlock when it is live.` : paper.state.pending ? "Manual position open; wait for it to settle." : paper.state.lastResult}
+        manualBalance={manualBalance}
+        manualEquity={manualEquity}
+        manualNet={paper.state.net}
+        manualFloatingPL={manualFloatingPL}
         positions={dockPositions}
         history={dockHistory}
         syncStatus={syncStatus}

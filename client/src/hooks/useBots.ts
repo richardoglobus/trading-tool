@@ -126,7 +126,8 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
   const selectAccount = useCallback((id: string) => {
     setAccountId(id);
     try { localStorage.setItem(ACCOUNT_KEY, id); } catch {}
-  }, []);
+    void derivStatus.refetch();
+  }, [derivStatus.refetch]);
   const accounts = derivStatus.data?.accounts ?? [];
   const selectedAccount = accounts.find((account) => account.id === accountId)
     ?? accounts.find((account) => account.id === derivStatus.data?.selectedAccountId)

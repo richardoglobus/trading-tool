@@ -1,5 +1,4 @@
 import { Bot, CircleAlert, LoaderCircle, Pause, Play, Plus, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
-import { useState } from "react";
 import type { Market } from "@/components/MarketScanner";
 import type { BotConfig } from "@/hooks/useBots";
 import type { EngineState, TradeMode } from "@/lib/paperEngine";
@@ -32,8 +31,9 @@ export function BotLab({
   totals,
   mode,
   derivStatus,
-  derivStatusLoading,
   onModeChange,
+  onRequestLive,
+  liveBlockedReason,
   derivAccounts,
   selectedAccount,
   onAccountChange,
@@ -50,8 +50,9 @@ export function BotLab({
   totals: { net: number; wins: number; losses: number; ties: number; trades: number };
   mode: TradeMode;
   derivStatus: DerivStatus;
-  derivStatusLoading: boolean;
   onModeChange: (mode: TradeMode) => void;
+  onRequestLive: () => void;
+  liveBlockedReason: string | null;
   derivAccounts: DerivAccount[];
   selectedAccount: DerivAccount | null;
   onAccountChange: (id: string) => void;
@@ -62,18 +63,7 @@ export function BotLab({
   onReset: (id: string) => void;
   onUpdate: (id: string, patch: Partial<Omit<BotConfig, "id">>) => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [confirmText, setConfirmText] = useState("");
   const runningCount = bots.filter((bot) => states[bot.id]?.running).length;
-  const liveBlockedReason = !derivStatus
-    ? derivStatusLoading
-      ? "Checking the live-trading server settings…"
-      : "The server did not report live-trading status."
-    : !derivStatus.liveEnabled || !derivStatus.tokenConfigured
-      ? "The server needs TICKWISE_LIVE_TRADING=1 and your Deriv API token (TICKWISE_DERIV_API_TOKEN) in its protected settings."
-      : !derivStatus.authorized
-        ? `The server could not authorize your Deriv credentials. ${derivStatus.authorizationError ?? "Check the token and your Deriv account scopes."}`
-        : null;
 
   return (
     <section className={`panel bots-panel ${mode === "live" ? "bots-live" : ""}`}>
@@ -87,12 +77,14 @@ export function BotLab({
           <button
             type="button"
             className={mode === "demo" ? "mode-active" : ""}
+            disabled={mode === "live" && runningCount > 0}
+            title={mode === "live" && runningCount > 0 ? "Stop every live bot before switching back to demo." : undefined}
             onClick={() => onModeChange("demo")}
           >Demo</button>
           <button
             type="button"
             className={mode === "live" ? "mode-active mode-active-live" : ""}
-            onClick={() => { if (mode !== "live") setConfirming(true); }}
+            onClick={() => { if (mode !== "live") onRequestLive(); }}
           >Live</button>
         </div>
         {mode === "live" ? (
@@ -126,35 +118,6 @@ export function BotLab({
           </div>
         )}
       </div>
-
-      {confirming && (
-        <div className="live-confirm" role="alertdialog" aria-label="Confirm live trading">
-          <div className="live-confirm-head"><ShieldAlert size={17} /><strong>Switch bots to LIVE trading?</strong></div>
-          <ul className="live-confirm-list">
-            <li>Bots will place <strong>real Rise/Fall contracts</strong> on your Deriv account with <strong>real money</strong>.</li>
-            <li>Synthetic indices are random. The 5/20 SMA rule is an indicator, not an edge — demo profits do not transfer to live results.</li>
-            <li>Server caps: max ${derivStatus?.maxStake ?? 50} per trade, max {derivStatus?.maxDurationTicks ?? 10} ticks expiry, per-bot stop loss.</li>
-            {liveBlockedReason && <li className="live-confirm-blocked"><CircleAlert size={13} />{liveBlockedReason}</li>}
-          </ul>
-          <label htmlFor="live-confirm-input">Type <strong>LIVE</strong> to confirm</label>
-          <input
-            id="live-confirm-input"
-            value={confirmText}
-            onChange={(event) => setConfirmText(event.target.value)}
-            placeholder="LIVE"
-            autoComplete="off"
-          />
-          <div className="live-confirm-actions">
-            <button type="button" className="button-quiet" onClick={() => { setConfirming(false); setConfirmText(""); }}>Cancel</button>
-            <button
-              type="button"
-              className="button-danger"
-              disabled={confirmText.trim().toUpperCase() !== "LIVE" || Boolean(liveBlockedReason)}
-              onClick={() => { onModeChange("live"); setConfirming(false); setConfirmText(""); }}
-            >Enable live trading</button>
-          </div>
-        </div>
-      )}
 
       <p className="bots-intro">Bots scan their assigned market on the live public feed and open trades automatically on the 5/20 SMA rule. {mode === "live" ? "LIVE MODE ACTIVE: real orders flow through the server's admin-only API." : "Everything stays on this page in demo mode."}</p>
 
