@@ -16,6 +16,7 @@ type DerivStatus = {
   maxDurationTicks: number;
   accounts?: DerivAccount[];
   selectedAccountId?: string | null;
+  authorizationError?: string | null;
 } | null;
 
 /**
@@ -71,7 +72,7 @@ export function BotLab({
     : !derivStatus.liveEnabled || !derivStatus.tokenConfigured
       ? "The server needs TICKWISE_LIVE_TRADING=1 and your Deriv API token (TICKWISE_DERIV_API_TOKEN) in its protected settings."
       : !derivStatus.authorized
-        ? "The server could not authorize your Deriv API token. Check the token and your Deriv account scopes."
+        ? `The server could not authorize your Deriv credentials. ${derivStatus.authorizationError ?? "Check the token and your Deriv account scopes."}`
         : null;
 
   return (

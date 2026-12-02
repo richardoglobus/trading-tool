@@ -37,7 +37,7 @@ export const derivRouter = router({
       maxDurationTicks: MAX_LIVE_DURATION_TICKS,
     };
     if (!isLiveTradingAllowed()) {
-      return { ...base, authorized: false, balance: null as number | null, accounts: [], selectedAccountId: ENV.derivAccountId || null };
+      return { ...base, authorized: false, balance: null as number | null, accounts: [], selectedAccountId: ENV.derivAccountId || null, authorizationError: null as string | null };
     }
     try {
       if (isPatMode()) {
@@ -47,14 +47,21 @@ export const derivRouter = router({
           ?? accounts.find((entry) => entry.isDemo)
           ?? accounts[0];
         if (!selected) throw new Error("No Deriv account for this PAT.");
-        return { ...base, authorized: true, balance: selected.balance, accounts, selectedAccountId: selected.id };
+        return { ...base, authorized: true, balance: selected.balance, accounts, selectedAccountId: selected.id, authorizationError: null as string | null };
       }
       const session = getDerivSession();
       await session.authorize(ENV.derivToken);
       const balance = await session.balance();
-      return { ...base, authorized: true, balance: Number.isFinite(balance) ? balance : null, accounts: [], selectedAccountId: null as string | null };
-    } catch {
-      return { ...base, authorized: false, balance: null as number | null, accounts: [], selectedAccountId: ENV.derivAccountId || null };
+      return { ...base, authorized: true, balance: Number.isFinite(balance) ? balance : null, accounts: [], selectedAccountId: null as string | null, authorizationError: null as string | null };
+    } catch (error) {
+      return {
+        ...base,
+        authorized: false,
+        balance: null as number | null,
+        accounts: [],
+        selectedAccountId: ENV.derivAccountId || null,
+        authorizationError: error instanceof Error ? error.message : "Unknown authorization failure.",
+      };
     }
   }),
 
