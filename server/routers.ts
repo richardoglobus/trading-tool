@@ -16,6 +16,8 @@ import {
   MAX_LIVE_STAKE,
   getDerivSession,
   isLiveTradingAllowed,
+  isPatMode,
+  listPatAccounts,
 } from "./deriv";
 import { z } from "zod";
 
@@ -29,20 +31,30 @@ export const derivRouter = router({
   status: adminProcedure.query(async () => {
     const base = {
       liveEnabled: ENV.liveTradingEnabled,
-      tokenConfigured: ENV.derivToken.length > 0,
+      tokenConfigured: ENV.derivToken.length > 0 || ENV.derivPat.length > 0,
+      patMode: isPatMode(),
       maxStake: MAX_LIVE_STAKE,
       maxDurationTicks: MAX_LIVE_DURATION_TICKS,
     };
     if (!isLiveTradingAllowed()) {
-      return { ...base, authorized: false, balance: null as number | null };
+      return { ...base, authorized: false, balance: null as number | null, accounts: [], selectedAccountId: ENV.derivAccountId || null };
     }
     try {
+      if (isPatMode()) {
+        // PAT flow: the REST account list carries the live balances.
+        const accounts = await listPatAccounts();
+        const selected = accounts.find((entry) => entry.id === ENV.derivAccountId)
+          ?? accounts.find((entry) => entry.isDemo)
+          ?? accounts[0];
+        if (!selected) throw new Error("No Deriv account for this PAT.");
+        return { ...base, authorized: true, balance: selected.balance, accounts, selectedAccountId: selected.id };
+      }
       const session = getDerivSession();
       await session.authorize(ENV.derivToken);
       const balance = await session.balance();
-      return { ...base, authorized: true, balance: Number.isFinite(balance) ? balance : null };
+      return { ...base, authorized: true, balance: Number.isFinite(balance) ? balance : null, accounts: [], selectedAccountId: null as string | null };
     } catch {
-      return { ...base, authorized: false, balance: null as number | null };
+      return { ...base, authorized: false, balance: null as number | null, accounts: [], selectedAccountId: ENV.derivAccountId || null };
     }
   }),
 
@@ -57,6 +69,8 @@ export const derivRouter = router({
         direction: z.enum(["rise", "fall"]),
         stake: z.number().positive().max(MAX_LIVE_STAKE),
         durationTicks: z.number().int().min(1).max(MAX_LIVE_DURATION_TICKS),
+        /** PAT mode: the Deriv account this order belongs to. */
+        accountId: z.string().regex(/^[A-Za-z0-9-]{3,40}$/).optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -72,18 +86,19 @@ export const derivRouter = router({
         stake: input.stake,
         durationTicks: input.durationTicks,
         token: ENV.derivToken,
+        accountId: input.accountId,
       });
       return order;
     }),
 
   /** Ask the server once whether a live contract has settled. */
   contractStatus: adminProcedure
-    .input(z.object({ contractId: z.number().int().positive() }))
+    .input(z.object({ contractId: z.number().int().positive(), accountId: z.string().regex(/^[A-Za-z0-9-]{3,40}$/).optional() }))
     .query(async ({ input }) => {
       if (!isLiveTradingAllowed()) {
         throw new Error("Live trading is not enabled on the server.");
       }
-      return getDerivSession().contractStatus(input.contractId);
+      return getDerivSession().contractStatus(input.contractId, input.accountId);
     }),
 });
 

@@ -334,6 +334,9 @@ export default function Home() {
           derivStatus={bots.derivStatus}
           derivStatusLoading={bots.derivStatusLoading}
           onModeChange={bots.setMode}
+          derivAccounts={bots.derivAccounts}
+          selectedAccount={bots.selectedAccount}
+          onAccountChange={bots.selectAccount}
           onAdd={bots.addBot}
           onRemove={bots.removeBot}
           onStart={bots.startBot}

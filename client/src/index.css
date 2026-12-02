@@ -473,3 +473,9 @@ h1 span { color: #9baa9e; }
 .scanner-star.starred { color: var(--amber); }
 .scanner-star.starred svg { fill: var(--amber); }
 .scanner-group-head.favorites span { color: var(--amber); display: inline-flex; align-items: center; gap: 5px; }
+
+/* Account picker inside live banner */
+.mode-account-body { display: flex; flex-direction: column; gap: 8px; }
+.mode-account-body strong { color: var(--cyan); }
+.account-picker { display: flex; align-items: center; gap: 8px; font: 10px var(--mono); letter-spacing: 1px; color: var(--muted); }
+.account-picker select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--cyan); font: 11px var(--mono); padding: 5px 9px; max-width: 340px; }

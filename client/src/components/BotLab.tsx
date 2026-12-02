@@ -5,6 +5,8 @@ import type { BotConfig } from "@/hooks/useBots";
 import type { EngineState, TradeMode } from "@/lib/paperEngine";
 import { engineStats } from "@/lib/paperEngine";
 
+type DerivAccount = { id: string; currency: string; balance: number | null; isDemo: boolean };
+
 type DerivStatus = {
   liveEnabled: boolean;
   tokenConfigured: boolean;
@@ -12,6 +14,8 @@ type DerivStatus = {
   balance: number | null;
   maxStake: number;
   maxDurationTicks: number;
+  accounts?: DerivAccount[];
+  selectedAccountId?: string | null;
 } | null;
 
 /**
@@ -29,6 +33,9 @@ export function BotLab({
   derivStatus,
   derivStatusLoading,
   onModeChange,
+  derivAccounts,
+  selectedAccount,
+  onAccountChange,
   onAdd,
   onRemove,
   onStart,
@@ -44,6 +51,9 @@ export function BotLab({
   derivStatus: DerivStatus;
   derivStatusLoading: boolean;
   onModeChange: (mode: TradeMode) => void;
+  derivAccounts: DerivAccount[];
+  selectedAccount: DerivAccount | null;
+  onAccountChange: (id: string) => void;
   onAdd: (market: string) => void;
   onRemove: (id: string) => void;
   onStart: (id: string) => void;
@@ -87,9 +97,26 @@ export function BotLab({
         {mode === "live" ? (
           <div className="mode-account" role="status">
             <ShieldAlert size={14} />
-            <span>
-              LIVE: real Deriv contracts · account balance {derivStatus?.balance !== null && derivStatus?.balance !== undefined ? `$${derivStatus.balance.toFixed(2)}` : "—"} · server caps: max ${derivStatus?.maxStake ?? 50}/trade, max {derivStatus?.maxDurationTicks ?? 10} ticks. Every order is placed by the server with your own API token; it is never stored in the browser.
-            </span>
+            <div className="mode-account-body">
+              <span>
+                LIVE: real Deriv contracts · trading account:
+                {" "}<strong>{selectedAccount ? `${selectedAccount.isDemo ? "DEMO" : "REAL"} · ${selectedAccount.id}` : "—"}</strong>
+                {" "}· balance {selectedAccount?.balance != null ? `$${selectedAccount.balance.toFixed(2)}` : derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—"}
+                {" "}· server caps: max ${derivStatus?.maxStake ?? 50}/trade, max {derivStatus?.maxDurationTicks ?? 10} ticks. Orders are placed by the server with your own credentials; they are never stored in the browser.
+              </span>
+              {derivAccounts.length > 1 && (
+                <label className="account-picker">
+                  Trade account
+                  <select value={selectedAccount?.id ?? ""} onChange={(event) => onAccountChange(event.target.value)}>
+                    {derivAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.isDemo ? "DEMO" : "REAL"} · {account.id} · {account.balance != null ? `$${account.balance.toFixed(2)}` : "—"} {account.currency}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </div>
         ) : (
           <div className="mode-account mode-account-demo">

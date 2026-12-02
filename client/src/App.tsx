@@ -4,7 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/_core/hooks/useAuth";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch } from "wouter";
+import { Route, Switch, useLocation } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
@@ -14,13 +14,16 @@ function AuthGate() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState("");
+  const [location, setLocation] = useLocation();
 
   useEffect(() => {
     if (user?.role === "admin") {
       setFormError("");
       setPassword("");
+      // Clean the URL after a successful sign-in (e.g. /login?error=not_authorized).
+      if (location !== "/") setLocation("/", { replace: true });
     }
-  }, [user?.role]);
+  }, [user?.role, location, setLocation]);
 
   const signIn = async (event: React.FormEvent) => {
     event.preventDefault();

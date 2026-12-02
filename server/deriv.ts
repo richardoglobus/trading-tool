@@ -14,6 +14,7 @@
 import { ENV } from "./_core/env";
 
 const DERIV_WS_URL = "wss://ws.derivws.com/websockets/v3";
+const DERIV_OPTIONS_API = "https://api.derivws.com";
 const REQUEST_TIMEOUT_MS = 20000;
 /** Hard safety cap: a single live stake can never exceed this. */
 export const MAX_LIVE_STAKE = 50;
@@ -28,7 +29,67 @@ type Waiter = {
 };
 
 export function isLiveTradingAllowed(): boolean {
-  return ENV.liveTradingEnabled && ENV.derivToken.length > 0;
+  return ENV.liveTradingEnabled && (ENV.derivToken.length > 0 || ENV.derivPat.length > 0);
+}
+
+export function isPatMode(): boolean {
+  return ENV.derivPat.length > 0 && ENV.derivToken.length === 0;
+}
+
+async function derivOptionsFetch(path: string, init: RequestInit = {}): Promise<Json> {
+  if (!ENV.derivPat || !ENV.derivAppId) throw new Error("Deriv PAT credentials are not configured");
+  const response = await fetch(`${DERIV_OPTIONS_API}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${ENV.derivPat}`,
+      "Deriv-App-ID": ENV.derivAppId,
+      ...(init.headers ?? {}),
+    },
+  });
+  const body = (await response.json().catch(() => ({}))) as Json;
+  if (!response.ok) {
+    const message = (body.error as { message?: string } | undefined)?.message
+      ?? (body.message as string | undefined)
+      ?? `Deriv request failed (${response.status})`;
+    throw new Error(message);
+  }
+  return body;
+}
+
+export type PatAccount = { id: string; currency: string; balance: number | null; isDemo: boolean };
+
+/** List the trading accounts attached to the PAT (REST). */
+export async function listPatAccounts(): Promise<PatAccount[]> {
+  const result = await derivOptionsFetch("/trading/v1/options/accounts");
+  const raw = Array.isArray(result.data) ? result.data : Array.isArray(result) ? result : [];
+  return raw
+    .map((account: Json) => {
+      const balance = Number(account.balance);
+      return {
+        id: String(account.account_id ?? ""),
+        currency: String(account.currency ?? "USD"),
+        balance: Number.isFinite(balance) ? balance : null,
+        isDemo: String(account.account_type ?? "").toLowerCase() === "demo",
+      };
+    })
+    .filter((account: PatAccount) => account.id.length > 0);
+}
+
+/** The Options API issues a single-use, pre-authorized WebSocket URL per session. */
+async function fetchPatWebSocketUrl(accountId?: string): Promise<string> {
+  if (accountId) {
+    const result = await derivOptionsFetch(`/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`, { method: "POST" });
+    const url = (result.data as { url?: unknown } | undefined)?.url;
+    if (typeof url !== "string" || !url.startsWith("wss://")) throw new Error("Deriv did not return a trading WebSocket URL");
+    return url;
+  }
+  const accounts = await listPatAccounts();
+  const account = accounts.find((entry) => entry.isDemo) ?? accounts[0];
+  if (!account?.id) throw new Error("No Deriv trading account was returned for this PAT");
+  const result = await derivOptionsFetch(`/trading/v1/options/accounts/${encodeURIComponent(account.id)}/otp`, { method: "POST" });
+  const url = (result.data as { url?: unknown } | undefined)?.url;
+  if (typeof url !== "string" || !url.startsWith("wss://")) throw new Error("Deriv did not return a trading WebSocket URL");
+  return url;
 }
 
 export class DerivSession {
@@ -36,16 +97,23 @@ export class DerivSession {
   private reqId = 1;
   private waiters = new Map<number, Waiter>();
   private connecting: Promise<void> | null = null;
+  private connectedAccountId: string | null = null;
 
-  private async ensureConnected(): Promise<WebSocket> {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) return this.socket;
+  private async ensureConnected(accountId?: string): Promise<WebSocket> {
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      // Switch accounts? In PAT mode each socket belongs to one account.
+      if (!isPatMode() || !accountId || accountId === this.connectedAccountId) return this.socket;
+      this.close();
+    }
     if (this.connecting) {
       await this.connecting;
-      return this.ensureConnected();
+      return this.ensureConnected(accountId);
     }
     let settled = false;
+    // PAT mode: each session needs a fresh one-time OTP websocket URL.
+    const target = isPatMode() ? await fetchPatWebSocketUrl(accountId) : DERIV_WS_URL;
     const connecting = new Promise<void>((resolve, reject) => {
-      const socket = new WebSocket(DERIV_WS_URL);
+      const socket = new WebSocket(target);
       const failTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
@@ -58,8 +126,9 @@ export class DerivSession {
         settled = true;
         clearTimeout(failTimer);
         this.socket = socket;
+        this.connectedAccountId = isPatMode() ? accountId ?? null : null;
         socket.onmessage = (event) => this.onMessage(String(event.data));
-        socket.onclose = () => { this.socket = null; };
+        socket.onclose = () => { this.socket = null; this.connectedAccountId = null; };
         resolve();
       };
       socket.onerror = () => {
@@ -98,8 +167,9 @@ export class DerivSession {
     waiter.resolve(data);
   }
 
-  private async request(payload: Json): Promise<Json> {
-    const socket = await this.ensureConnected();
+  private async request(payload: Json, accountId?: string): Promise<Json> {
+    const socket = await this.ensureConnected(accountId);
+    if (socket.readyState !== WebSocket.OPEN) throw new Error("The Deriv connection is not open.");
     const reqId = this.reqId++;
     return new Promise<Json>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -134,26 +204,31 @@ export class DerivSession {
     stake: number;
     durationTicks: number;
     token: string;
+    /** PAT mode: trade THIS account (OTP socket is per account). */
+    accountId?: string;
   }): Promise<{ contractId: number; buyPrice: number }> {
     const stake = Math.min(MAX_LIVE_STAKE, Math.max(0.35, input.stake));
     const duration = Math.min(MAX_LIVE_DURATION_TICKS, Math.max(1, Math.round(input.durationTicks)));
-    await this.authorize(input.token);
-    const proposal = await this.request({
-      proposal: 1,
-      amount: Number(stake.toFixed(2)),
-      basis: "stake",
-      contract_type: input.direction === "rise" ? "CALL" : "PUT",
-      currency: "USD",
-      duration,
-      duration_unit: "t",
-      symbol: input.symbol,
-    });
+    if (!isPatMode()) await this.authorize(input.token); // PAT sockets arrive pre-authorized
+    const proposal = await this.request(
+      {
+        proposal: 1,
+        amount: Number(stake.toFixed(2)),
+        basis: "stake",
+        contract_type: input.direction === "rise" ? "CALL" : "PUT",
+        currency: "USD",
+        duration,
+        duration_unit: "t",
+        symbol: input.symbol,
+      },
+      input.accountId,
+    );
     const proposalId = (proposal.proposal as { id?: unknown } | undefined)?.id;
     const askPrice = Number((proposal.proposal as { ask_price?: unknown } | undefined)?.ask_price);
     if (typeof proposalId !== "string" || !Number.isFinite(askPrice)) {
       throw new Error("The Deriv API returned an unusable price quote.");
     }
-    const buy = await this.request({ buy: proposalId, price: askPrice });
+    const buy = await this.request({ buy: proposalId, price: askPrice }, input.accountId);
     const contract = buy.buy as { contract_id?: unknown; buy_price?: unknown } | undefined;
     const contractId = Number(contract?.contract_id);
     const buyPrice = Number(contract?.buy_price);
@@ -164,8 +239,8 @@ export class DerivSession {
   }
 
   /** Ask once whether a contract has settled, and its realized profit. */
-  async contractStatus(contractId: number): Promise<{ sold: boolean; profit: number | null }> {
-    const response = await this.request({ proposal_open_contract: 1, contract_id: contractId });
+  async contractStatus(contractId: number, accountId?: string): Promise<{ sold: boolean; profit: number | null }> {
+    const response = await this.request({ proposal_open_contract: 1, contract_id: contractId }, accountId);
     const contract = response.proposal_open_contract as
       | { is_sold?: unknown; profit?: unknown; status?: unknown }
       | undefined;

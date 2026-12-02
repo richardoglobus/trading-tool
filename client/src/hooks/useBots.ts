@@ -26,6 +26,7 @@ export type BotConfig = {
 };
 
 const STORAGE_KEY = "tickwise.bots.v1";
+const ACCOUNT_KEY = "tickwise.derivAccount.v1";
 const BOUNDARIES = {
   stake: [0.35, 50] as const,
   payout: [1, 100] as const,
@@ -78,6 +79,9 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
   const [bots, setBots] = useState<BotConfig[]>(saved.current.bots);
   const [states, setStates] = useState<Record<string, EngineState>>(saved.current.states);
   const [mode, setMode] = useState<TradeMode>("demo");
+  const [accountId, setAccountId] = useState<string>(() => {
+    try { return localStorage.getItem(ACCOUNT_KEY) ?? ""; } catch { return ""; }
+  });
   const botsRef = useRef(bots);
   const statesRef = useRef(states);
   const modeRef = useRef(mode);
@@ -117,6 +121,20 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
 
   const liveReady = mode === "live" && Boolean(derivStatus.data?.authorized);
   const effectiveMode: TradeMode = liveReady ? "live" : "demo";
+
+  /** The Deriv account the bots trade in live mode (PAT accounts). */
+  const selectAccount = useCallback((id: string) => {
+    setAccountId(id);
+    try { localStorage.setItem(ACCOUNT_KEY, id); } catch {}
+  }, []);
+  const accounts = derivStatus.data?.accounts ?? [];
+  const selectedAccount = accounts.find((account) => account.id === accountId)
+    ?? accounts.find((account) => account.id === derivStatus.data?.selectedAccountId)
+    ?? accounts.find((account) => account.isDemo)
+    ?? accounts[0]
+    ?? null;
+  const activeAccountId = selectedAccount?.id ?? accountId ?? undefined;
+  const liveBalance = selectedAccount?.balance ?? derivStatus.data?.balance ?? null;
 
   // Drive every enabled bot from the scanner feed.
   useEffect(() => {
@@ -169,7 +187,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
         state = { ...state, pending: { ...pending, placing: true } };
         changed = true;
         // LIVE balance guard: never place an order bigger than the real account balance.
-        const realBalance = derivStatus.data?.balance;
+        const realBalance = liveBalance;
         if (typeof realBalance === "number" && pending.stake > realBalance) {
           placing.current.delete(bot.id);
           statesRef.current = {
@@ -191,6 +209,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
             direction: pending.direction,
             stake: pending.stake,
             durationTicks: bot.duration,
+            accountId: activeAccountId || undefined,
           })
           .then((order) => {
             const latestState = statesRef.current[bot.id];
@@ -233,7 +252,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
         const contractId = state?.pending?.contractId;
         if (!state?.running || !contractId) continue;
         utils.deriv.contractStatus
-          .fetch({ contractId })
+          .fetch({ contractId, accountId: activeAccountId || undefined })
           .then((result) => {
             if (!result.sold || result.profit === null) return;
             const latestState = statesRef.current[bot.id];
@@ -358,6 +377,9 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     mode: effectiveMode,
     requestedMode: mode,
     setMode,
+    derivAccounts: accounts,
+    selectedAccount,
+    selectAccount,
     derivStatus: derivStatus.data ?? null,
     derivStatusLoading: derivStatus.isLoading,
     addBot,
