@@ -113,9 +113,9 @@ export default function Home() {
   );
   const scanner = useMarketScanner(SCANNER_SYMBOLS);
   const bots = useBots(scanner.ticksBySymbol);
-  const accountSelectionPending = Boolean(bots.requestedAccountId && !bots.selectedAccount && bots.derivStatusLoading);
-  const accountSelectionUnavailable = Boolean(bots.requestedAccountId && !bots.selectedAccount && !bots.derivStatusLoading);
-  const selectedAccountBalance = accountSelectionUnavailable
+  const accountSelectionPending = Boolean(bots.requestedAccountId && bots.requestedAccountId !== "paper" && !bots.selectedAccount && bots.derivStatusLoading);
+  const accountSelectionUnavailable = Boolean(bots.requestedAccountId && bots.requestedAccountId !== "paper" && !bots.selectedAccount && !bots.derivStatusLoading);
+  const selectedAccountBalance = accountSelectionUnavailable || bots.paperSelected
     ? null
     : bots.selectedAccount?.balance ?? bots.derivStatus?.balance ?? null;
   const manualUsesDeriv = Boolean(
@@ -158,14 +158,16 @@ export default function Home() {
     ? bots.derivStatusLoading
       ? "Checking the live-trading server settings…"
       : "The server did not report live-trading status."
-    : !bots.derivStatus.liveEnabled || !bots.derivStatus.tokenConfigured
+    : bots.paperSelected
+      ? "Select a Deriv Real account before enabling real-money trading."
+      : !bots.derivStatus.liveEnabled || !bots.derivStatus.tokenConfigured
       ? "The server needs TICKWISE_LIVE_TRADING=1 and a Deriv API token in its protected settings."
       : !bots.derivStatus.authorized
         ? `The server could not authorize your Deriv credentials. ${bots.derivStatus.authorizationError ?? "Check the token and account scopes."}`
         : null;
   const selectedAccountLabel = bots.selectedAccount
     ? `${bots.selectedAccount.isDemo ? "DEMO" : "REAL"} · ${bots.selectedAccount.id}`
-    : bots.derivStatus?.patMode ? "Deriv account" : "Deriv account";
+    : bots.paperSelected ? "PAPER ACCOUNT" : bots.derivStatus?.patMode ? "Deriv account" : "Deriv account";
   const manualAccountLabel = bots.selectedAccount
     ? `DERIV ${bots.selectedAccount.isDemo ? "DEMO" : "REAL"} · ${bots.selectedAccount.id}`
     : accountSelectionPending ? "CHECKING DERIV ACCOUNT" : accountSelectionUnavailable ? "DERIV ACCOUNT UNAVAILABLE" : "PAPER ACCOUNT";
@@ -302,24 +304,25 @@ export default function Home() {
         </div>
         <div className="topbar-right">
           <div className="top-account-control" title={selectedAccountLabel}>
-            {bots.derivAccounts.length > 1 ? (
-              <select aria-label="Deriv trading account" value={bots.selectedAccount?.id ?? ""} onChange={(event) => bots.selectAccount(event.target.value)}>
+            {bots.derivAccounts.length > 0 ? (
+              <select aria-label="Trading account" value={bots.paperSelected ? "paper" : bots.selectedAccount?.id ?? ""} onChange={(event) => bots.selectAccount(event.target.value)}>
+                <option value="paper">PAPER · local balance</option>
                 {bots.derivAccounts.map((account) => (
                   <option key={account.id} value={account.id}>{account.isDemo ? "DEMO" : "REAL"} · {account.id}</option>
                 ))}
               </select>
             ) : <span className="top-account-label">{accountSelectionPending ? "CHECKING DERIV" : accountSelectionUnavailable ? "DERIV UNAVAILABLE" : bots.selectedAccount ? bots.selectedAccount.isDemo ? "DERIV DEMO" : "DERIV REAL" : "PAPER"}</span>}
-            {accountSelectionUnavailable && bots.derivAccounts.length === 0 && <button type="button" className="button-quiet" onClick={() => bots.selectAccount("")} title="Clear the unavailable Deriv selection and use local paper trading">Use paper</button>}
-            <span className="top-account-balance"><small>BALANCE</small><strong>{selectedAccountBalance === null ? "—" : `$${selectedAccountBalance.toFixed(2)}`}</strong></span>
+            {accountSelectionUnavailable && bots.derivAccounts.length === 0 && <button type="button" className="button-quiet" onClick={() => bots.selectAccount("paper")} title="Use the separate local paper balance">Use paper</button>}
+            <span className="top-account-balance"><small>BALANCE</small><strong>{bots.paperSelected ? `$${manualBalance.toFixed(2)}` : selectedAccountBalance === null ? "—" : `$${selectedAccountBalance.toFixed(2)}`}</strong></span>
           </div>
           <button
             type="button"
             className={`live-icon-button ${bots.mode === "live" ? "live-icon-active" : ""}`}
-            aria-label={bots.selectedAccount?.isDemo ? "Selected Deriv Demo account applies to manual trades and bots" : bots.mode === "live" ? "Switch bots to demo mode" : "Open live trading confirmation"}
-            disabled={accountSelectionPending || accountSelectionUnavailable || Boolean(bots.selectedAccount?.isDemo) || (bots.mode === "live" && liveBotsRunning)}
-            title={bots.selectedAccount?.isDemo ? "Deriv Demo selected · manual trades and bots use virtual funds" : bots.mode === "live" ? liveBotsRunning ? "Stop every running bot before switching modes" : "Live mode active · click to switch to paper" : "Enable real-account trading · typed confirmation required"}
+            aria-label={bots.paperSelected ? "Paper trading account is selected" : bots.selectedAccount?.isDemo ? "Selected Deriv Demo account applies to manual trades and bots" : bots.mode === "live" ? "Switch bots to paper mode" : "Open live trading confirmation"}
+            disabled={bots.paperSelected || accountSelectionPending || accountSelectionUnavailable || Boolean(bots.selectedAccount?.isDemo) || (bots.mode === "live" && liveBotsRunning)}
+            title={bots.paperSelected ? "Paper selected · uses only the local paper balance" : bots.selectedAccount?.isDemo ? "Deriv Demo selected · manual trades and bots use virtual funds" : bots.mode === "live" ? liveBotsRunning ? "Stop every running bot before switching modes" : "Live mode active · click to switch to paper" : "Enable real-account trading · typed confirmation required"}
             onClick={() => bots.mode === "live" ? bots.setMode("demo") : setShowLiveConfirm(true)}
-          ><ShieldAlert size={16} /><span>{bots.selectedAccount?.isDemo ? "DEMO" : "LIVE"}</span></button>
+          ><ShieldAlert size={16} /><span>{bots.paperSelected ? "PAPER" : bots.selectedAccount?.isDemo ? "DEMO" : "LIVE"}</span></button>
           <span className="private-feed-label"><span className="public-feed-dot" />PRIVATE ADMIN</span>
           <StatusBadge status={status} />
           <span className="admin-email" title={user?.email ?? "Signed-in administrator"}>{user?.email}</span>
@@ -511,8 +514,8 @@ export default function Home() {
           states={bots.states}
           ticksBySymbol={scanner.ticksBySymbol}
           markets={MARKETS}
-          derivBalance={manualUsesDeriv ? selectedAccountBalance : bots.derivStatus?.balance ?? null}
-          accountLabel={manualUsesDeriv ? manualAccountLabel : undefined}
+          derivBalance={manualUsesDeriv ? selectedAccountBalance : null}
+          accountLabel={manualUsesDeriv ? manualAccountLabel : bots.paperSelected ? "PAPER ACCOUNT" : undefined}
  />
 
         <MarketScanner

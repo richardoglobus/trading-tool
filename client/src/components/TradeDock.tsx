@@ -65,7 +65,7 @@ export function TradeDock(props: Props) {
           {props.history.length ? props.history.slice(0, 5).map((trade, index) => (
             <div className="dock-history-row" key={`${trade.source}-${trade.epoch}-${index}`}>
               <span className={`trade-outcome ${trade.outcome}`}>{trade.outcome.toUpperCase()}</span>
-              <strong>{trade.symbol} · ${trade.stake.toFixed(2)}</strong>
+              <strong>{trade.symbol} · {trade.stakeUnavailable ? "stake unknown" : `$${trade.stake.toFixed(2)}`}</strong>
               <small className={trade.delta >= 0 ? "result-green" : "result-red"}>{trade.delta >= 0 ? "+" : "−"}${Math.abs(trade.delta).toFixed(2)}</small>
             </div>
           )) : <p className="dock-empty">Settled trades will show here.</p>}

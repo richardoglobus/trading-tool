@@ -179,7 +179,9 @@ export function BotLab({
                 <label>Payout <span><input type="number" min={1} max={100} step={1} disabled={state.running} value={bot.payout} onChange={(event) => onUpdate(bot.id, { payout: Number(event.target.value) })} /><i>%</i></span></label>
                 <label>Expiry <span><select disabled={state.running} value={bot.duration} onChange={(event) => onUpdate(bot.id, { duration: Number(event.target.value) })}><option value={1}>1 tick</option><option value={2}>2 ticks</option><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option></select></span></label>
                 <label>Strategy <span><select disabled={state.running} value={bot.strategy} onChange={(event) => onUpdate(bot.id, { strategy: event.target.value === "recovery" ? "recovery" : "sma-cross" })}><option value="sma-cross">Fixed stake</option><option value="recovery">Recovery</option></select></span></label>
-                <label>Bankroll <span><span>$</span><input type="number" min={1} max={100000} step={1} disabled={state.running} value={bot.bankroll} onChange={(event) => onUpdate(bot.id, { bankroll: Number(event.target.value) })} /></span></label>
+                {mode === "live" || usingDerivDemo
+                  ? <label>Account balance <span><strong>{selectedAccount?.balance != null ? `$${selectedAccount.balance.toFixed(2)}` : derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—"}</strong></span></label>
+                  : <label>Paper bankroll <span><span>$</span><input type="number" min={1} max={100000} step={1} disabled={state.running} value={bot.bankroll} onChange={(event) => onUpdate(bot.id, { bankroll: Number(event.target.value) })} /></span></label>}
                 <label>Stop loss <span><span>$</span><input type="number" min={1} max={100000} step={1} disabled={state.running} value={bot.stopLoss} onChange={(event) => onUpdate(bot.id, { stopLoss: Number(event.target.value) })} /></span></label>
                 <label>Max trades <span><input type="number" min={1} max={200} step={1} disabled={state.running} value={bot.maxTrades} onChange={(event) => onUpdate(bot.id, { maxTrades: Number(event.target.value) })} /></span></label>
               </div>
@@ -204,7 +206,7 @@ export function BotLab({
                 <div><span>TRADES</span><strong>{stats.tradeCount}</strong></div>
                 <div><span>{mode === "live" ? "REAL P/L" : usingDerivDemo ? "DEMO P/L" : "P/L"}</span><strong className={state.net > 0 ? "result-green" : state.net < 0 ? "result-red" : ""}>{state.net >= 0 ? "+" : ""}${state.net.toFixed(2)}</strong></div>
                 <div><span>NEXT STAKE</span><strong>{state.currentStake > 0 ? `$${state.currentStake.toFixed(2)}` : "—"}</strong></div>
-                <div><span>{mode === "live" ? "ACCOUNT" : "BANKROLL"}</span><strong>{state.bankroll !== null ? `$${state.bankroll.toFixed(2)}` : mode === "live" && derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—"}</strong></div>
+                <div><span>{mode === "live" || usingDerivDemo ? "ACCOUNT" : "BANKROLL"}</span><strong>{mode === "live" || usingDerivDemo ? selectedAccount?.balance != null ? `$${selectedAccount.balance.toFixed(2)}` : derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—" : state.bankroll !== null ? `$${state.bankroll.toFixed(2)}` : "—"}</strong></div>
               </div>
             </article>
           );

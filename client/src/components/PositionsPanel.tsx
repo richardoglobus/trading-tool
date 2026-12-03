@@ -187,7 +187,7 @@ export function PositionsPanel({
                     </td>
                     <td data-label="Market" className="mono">{label(row.symbol)}</td>
                     <td data-label="Entry→Final" className="mono">{row.accountId ? `${formatPrice(row.entry, 4)} → Deriv close` : `${formatPrice(row.entry, 4)} → ${formatPrice(row.final, 4)}`}</td>
-                    <td data-label="Stake" className="mono">${row.stake.toFixed(2)}</td>
+                    <td data-label="Stake" className="mono">{row.stakeUnavailable ? "Unknown" : `$${row.stake.toFixed(2)}`}</td>
                     <td data-label="Result"><span className={`trade-outcome ${row.outcome}`}>{row.outcome.toUpperCase()}</span></td>
                     <td data-label="P/L" className={`mono ${row.delta >= 0 ? "result-green" : "result-red"}`}>{row.delta >= 0 ? "+" : "−"}${Math.abs(row.delta).toFixed(2)}</td>
                   </tr>

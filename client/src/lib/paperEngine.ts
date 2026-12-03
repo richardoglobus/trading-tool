@@ -60,6 +60,8 @@ export type TradeRecord = {
   delta: number;
   epoch: number;
   origin: "signal" | "manual";
+  /** True when a legacy zero-stake record cannot be reconstructed safely. */
+  stakeUnavailable?: boolean;
   accountId?: string;
   accountIsDemo?: boolean;
 };
@@ -165,7 +167,12 @@ export function applyOutcome(
   note?: string,
 ): EngineState {
   const net = state.net + delta;
-  const bankroll = state.bankroll === null ? null : Math.round((state.bankroll + delta) * 100) / 100;
+  // Keep account-routed settlements out of the local paper bankroll. The
+  // selected Deriv account balance is fetched from Deriv and shown separately.
+  const accountRouted = state.pending?.resolution === "live";
+  const bankroll = accountRouted || state.bankroll === null
+    ? state.bankroll
+    : Math.round((state.bankroll + delta) * 100) / 100;
   const prefix = note ? `${note} ` : "";
   const record: TradeRecord = {
     direction: state.pending?.direction ?? "rise",
@@ -194,7 +201,7 @@ export function applyOutcome(
   if (net <= -config.stopLoss) {
     next.running = false;
     next.lastResult = `Stop limit reached at −$${Math.abs(net).toFixed(2)}. ${next.lastResult}`;
-  } else if (bankroll !== null && bankroll <= 0) {
+  } else if (!accountRouted && bankroll !== null && bankroll <= 0) {
     next.running = false;
     next.lastResult = `Bankroll depleted. ${next.lastResult}`;
   } else if (config.maxTrades !== undefined && state.tradesOpened >= config.maxTrades) {
@@ -325,8 +332,10 @@ export function stepEngine(
     : config.stake;
 
   // Bankroll guard: never stake more than the balance allows.
-  const bankroll = state.bankroll === null ? config.bankroll ?? null : state.bankroll;
-  if (bankroll !== null && openStake > bankroll) {
+  const bankroll = state.bankroll === null
+    ? config.mode === "live" ? null : config.bankroll ?? null
+    : state.bankroll;
+  if (config.mode !== "live" && bankroll !== null && openStake > bankroll) {
     return {
       ...state,
       running: false,

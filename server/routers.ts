@@ -22,7 +22,9 @@ import {
 import { z } from "zod";
 import { readWorkspaceState, writeWorkspaceState } from "./db";
 
-const SYMBOL_PATTERN = /^[A-Z0-9]{3,20}$/;
+// Deriv's OTC symbols contain lowercase prefixes (for example frxXAUUSD and
+// cryBTCUSD), while synthetic markets also use underscores (for example R_10).
+const SYMBOL_PATTERN = /^[A-Za-z0-9_]{3,20}$/;
 
 export const derivRouter = router({
   /**

@@ -141,31 +141,33 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     } catch {}
     void derivStatus.refetch();
   }, [derivStatus.refetch, accountId]);
-  const selectedAccount = accounts.find((account) => account.id === accountId)
+  const paperSelected = accountId === "paper";
+  const selectedAccount = paperSelected ? null : accounts.find((account) => account.id === accountId)
     ?? (!accountId || accounts.length === 1
       ? accounts.find((account) => account.id === derivStatus.data?.selectedAccountId)
         ?? accounts.find((account) => account.isDemo)
         ?? accounts[0]
       : null)
     ?? null;
-  const activeAccountId = selectedAccount?.id ?? accountId ?? undefined;
+  const activeAccountId = selectedAccount?.id ?? (accountId && accountId !== "paper" ? accountId : undefined);
   const liveBalance = selectedAccount?.balance ?? derivStatus.data?.balance ?? null;
-  const accountSelectionUnavailable = Boolean(accountId && !selectedAccount);
+  const accountSelectionUnavailable = Boolean(accountId && accountId !== "paper" && !selectedAccount);
   // A selected Deriv Demo account is a real API destination but uses Deriv's
   // virtual funds, so it does not need the typed REAL trading confirmation.
   const apiTradingReady = Boolean(
     derivStatus.data?.authorized &&
     !accountSelectionUnavailable &&
+    !paperSelected &&
     (selectedAccount?.isDemo || (mode === "live" && (!selectedAccount || !selectedAccount.isDemo))),
   );
   // Keep the UI's requested mode separate from the API execution mode. The
   // latter may be Deriv Demo while the visible mode remains DEMO.
-  const effectiveMode: TradeMode = mode === "live" && derivStatus.data?.authorized && !accountSelectionUnavailable ? "live" : "demo";
+  const effectiveMode: TradeMode = mode === "live" && derivStatus.data?.authorized && !accountSelectionUnavailable && !paperSelected ? "live" : "demo";
   const executionMode: TradeMode = apiTradingReady ? "live" : "demo";
 
   // Drive every enabled bot from the scanner feed.
   useEffect(() => {
-    if (accountId && !selectedAccount) return;
+    if (accountId && accountId !== "paper" && !selectedAccount) return;
     let changed = false;
     for (const bot of botsRef.current) {
       const ticks = ticksBySymbol[bot.market];
@@ -434,6 +436,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     derivAccounts: accounts,
     selectedAccount,
     requestedAccountId: accountId,
+    paperSelected,
     accountSelectionUnavailable,
     selectAccount,
     derivStatus: derivStatus.data ?? null,

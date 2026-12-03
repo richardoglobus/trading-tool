@@ -9,6 +9,7 @@ import {
   stepEngine,
   type EngineState,
   type TradeConfig,
+  type TradeRecord,
 } from "@/lib/paperEngine";
 
 const STORAGE_KEY = "tickwise.paper.v1";
@@ -19,6 +20,18 @@ type ManualTradeConfig = TradeConfig & {
   accountBalance?: number | null;
   symbol?: string;
 };
+
+function repairLegacyHistory(history: TradeRecord[]): TradeRecord[] {
+  return history.slice(0, 20).map((trade) => {
+    if (trade.stake !== 0) return trade;
+    // Losses book the full stake as negative P/L, so those legacy stakes are
+    // recoverable. Wins and ties do not contain enough data to infer a stake.
+    if (trade.outcome === "loss" && trade.delta < 0) {
+      return { ...trade, stake: Math.round(Math.abs(trade.delta) * 100) / 100, stakeUnavailable: false };
+    }
+    return { ...trade, stakeUnavailable: true };
+  });
+}
 
 /**
  * Restore the manual run from the last session. Open trades are voided (the
@@ -42,7 +55,7 @@ function loadSavedState(): EngineState {
       pending: parsed.pending?.resolution === "live" && typeof parsed.pending.contractId === "number"
         ? parsed.pending as EngineState["pending"]
         : null,
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 20) : [],
+      history: Array.isArray(parsed.history) ? repairLegacyHistory(parsed.history) : [],
       lastResult:
         Array.isArray(parsed.history) && parsed.history.length
           ? "Session restored. Results and history continue from your last visit."
@@ -156,7 +169,7 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
   }, [ticks]);
 
   const restore = useCallback((saved: EngineState) => {
-    const restored = { ...saved, running: false, pending: null };
+    const restored = { ...saved, running: false, pending: null, history: repairLegacyHistory(saved.history) };
     stateRef.current = restored;
     setState(restored);
   }, []);
