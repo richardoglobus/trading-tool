@@ -219,7 +219,9 @@ export class DerivSession {
         currency: "USD",
         duration,
         duration_unit: "t",
-        symbol: input.symbol,
+        // PAT OTP sockets use Deriv's new Options API schema; classic token
+        // sockets use the legacy v3 schema. The market code itself is unchanged.
+        ...(isPatMode() ? { underlying_symbol: input.symbol } : { symbol: input.symbol }),
       },
       input.accountId,
     );
