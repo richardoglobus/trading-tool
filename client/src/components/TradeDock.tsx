@@ -21,6 +21,8 @@ type Props = {
   precision: number;
   stake: number;
   duration: number;
+  expiryUnit: "t" | "m";
+  derivAccount: boolean;
   takeProfit: string;
   stopLoss: string;
   onStake: (value: number) => void;
@@ -82,7 +84,7 @@ export function TradeDock(props: Props) {
       <div className="trade-dock-main">
         <div className="dock-market"><span className="panel-kicker">{props.market}</span><strong>{formatPrice(props.price, props.precision)}</strong><small>{props.accountLabel} · {props.pending ? "position open" : "ready"}</small></div>
         <label className="dock-field">LOTS<input disabled={props.pending} type="number" min="0.01" max="100" step="0.01" value={(props.stake / 10).toFixed(2)} onChange={(event) => props.onStake(Number(event.target.value) * 10)} /></label>
-        <label className="dock-field">EXPIRY<select disabled={props.pending} value={props.duration} onChange={(event) => props.onDuration(Number(event.target.value))}><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option><option value={20}>20 ticks</option></select></label>
+        <label className="dock-field">EXPIRY<select disabled={props.pending} value={props.duration} onChange={(event) => props.onDuration(Number(event.target.value))}>{props.expiryUnit === "m" ? <><option value={5}>5 minutes</option><option value={10}>10 minutes</option></> : <><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option>{!props.derivAccount && <option value={20}>20 ticks</option>}</>}</select></label>
         <label className="dock-field dock-level">TP PRICE<input disabled={props.pending} aria-label="Take profit price" inputMode="decimal" placeholder="Optional" value={props.takeProfit} onChange={(event) => props.onTakeProfit(event.target.value)} /></label>
         <label className="dock-field dock-level">SL PRICE<input disabled={props.pending} aria-label="Stop loss price" inputMode="decimal" placeholder="Optional" value={props.stopLoss} onChange={(event) => props.onStopLoss(event.target.value)} /></label>
         <button type="button" className="trade-sell dock-trade-button" disabled={!props.canTrade || props.pending} onClick={props.onSell}><span>SELL</span><strong>{formatPrice(props.price, props.precision)}</strong></button>

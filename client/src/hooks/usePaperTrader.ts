@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Direction, Tick } from "@/lib/indicators";
+import { derivDurationUnit } from "@shared/trading";
 import { trpc } from "@/lib/trpc";
 import {
   INITIAL_ENGINE,
@@ -251,6 +252,7 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
       direction: pending.direction,
       stake: pending.stake,
       durationTicks: pending.remaining,
+      durationUnit: derivDurationUnit(pending.symbol ?? configNow.symbol ?? ""),
       accountId: pending.accountId || undefined,
     }).then((order) => {
       void utils.deriv.status.invalidate();

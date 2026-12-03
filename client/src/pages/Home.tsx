@@ -29,6 +29,7 @@ import { useBots } from "@/hooks/useBots";
 import { useDerivFeed } from "@/hooks/useDerivFeed";
 import { useMarketScanner } from "@/hooks/useMarketScanner";
 import { usePaperTrader } from "@/hooks/usePaperTrader";
+import { derivDurationUnit } from "@shared/trading";
 import { useWorkspaceSync } from "@/hooks/useWorkspaceSync";
 import { TIMEFRAMES, type TimeframeSeconds } from "@/lib/candles";
 import { crossoverDirection, evenOdd, formatPrice, formatTime, smaFromTicks } from "@/lib/indicators";
@@ -122,6 +123,10 @@ export default function Home() {
     bots.selectedAccount &&
     (bots.selectedAccount.isDemo || bots.mode === "live"),
   );
+  const expiryUnit = manualUsesDeriv ? derivDurationUnit(symbol) : "t";
+  const effectiveDuration = expiryUnit === "m"
+    ? runConfig.duration >= 10 ? 10 : 5
+    : manualUsesDeriv ? Math.min(10, runConfig.duration) : runConfig.duration;
   const manualAccountBlocked = Boolean(
     accountSelectionPending ||
     accountSelectionUnavailable ||
@@ -129,6 +134,7 @@ export default function Home() {
   );
   const paper = usePaperTrader(ticks, {
     ...runConfig,
+    duration: effectiveDuration,
     mode: manualUsesDeriv ? "live" : "demo",
     accountId: manualUsesDeriv ? bots.selectedAccount?.id : undefined,
     accountIsDemo: manualUsesDeriv ? bots.selectedAccount?.isDemo : undefined,
@@ -461,7 +467,7 @@ export default function Home() {
             <div className="paper-controls">
               <label>Stake <span><span>$</span><input aria-label="Hypothetical stake in dollars" type="number" min="0.35" max="1000" step="0.25" value={runConfig.stake} disabled={paper.state.running} onChange={(event) => updateRunConfig("stake", Number(event.target.value))} /></span></label>
               <label>Win payout <span><input aria-label="Hypothetical net payout percent" type="number" min="1" max="500" step="1" value={runConfig.payout} disabled={paper.state.running} onChange={(event) => updateRunConfig("payout", Number(event.target.value))} /><i>%</i></span></label>
-              <label>Expiry <span><select aria-label="Hypothetical expiry in ticks" value={runConfig.duration} disabled={paper.state.running} onChange={(event) => updateRunConfig("duration", Number(event.target.value))}><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option><option value={20}>20 ticks</option></select></span></label>
+              <label>Expiry <span><select aria-label={expiryUnit === "m" ? "Expiry in minutes" : "Expiry in ticks"} value={effectiveDuration} disabled={paper.state.running} onChange={(event) => updateRunConfig("duration", Number(event.target.value))}>{expiryUnit === "m" ? <><option value={5}>5 minutes</option><option value={10}>10 minutes</option></> : <><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option>{!manualUsesDeriv && <option value={20}>20 ticks</option>}</>}</select></span></label>
             </div>
             <div className="trade-bar">
               <button type="button" className="trade-sell" disabled={!manualTradeReady || paper.state.pending !== null} onClick={() => paper.openManual("fall")}>
@@ -592,7 +598,9 @@ export default function Home() {
         price={latest?.quote}
         precision={precision}
         stake={runConfig.stake}
-        duration={runConfig.duration}
+        duration={effectiveDuration}
+        expiryUnit={expiryUnit}
+        derivAccount={manualUsesDeriv}
         takeProfit={takeProfitPrice}
         stopLoss={stopLossPrice}
         onStake={(value) => updateRunConfig("stake", value)}

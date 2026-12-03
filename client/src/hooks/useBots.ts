@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import type { Tick } from "@/lib/indicators";
+import { derivDurationUnit } from "@shared/trading";
 import {
   INITIAL_ENGINE,
   applyOutcome,
@@ -249,6 +250,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
             direction: pending.direction,
             stake: pending.stake,
             durationTicks: pending.remaining,
+            durationUnit: derivDurationUnit(pending.symbol ?? bot.market),
             accountId: activeAccountId || undefined,
           })
           .then((order) => {

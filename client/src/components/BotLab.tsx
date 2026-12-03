@@ -3,6 +3,7 @@ import type { Market } from "@/components/MarketScanner";
 import type { BotConfig } from "@/hooks/useBots";
 import type { EngineState, TradeMode } from "@/lib/paperEngine";
 import { engineStats } from "@/lib/paperEngine";
+import { derivDurationUnit } from "@shared/trading";
 
 type DerivAccount = { id: string; currency: string; balance: number | null; isDemo: boolean };
 
@@ -140,6 +141,10 @@ export function BotLab({
         {bots.map((bot) => {
           const state = states[bot.id];
           if (!state) return null;
+          const botExpiryUnit = mode === "live" || usingDerivDemo ? derivDurationUnit(bot.market) : "t";
+          const botExpiry = botExpiryUnit === "m"
+            ? bot.duration >= 10 ? 10 : 5
+            : mode === "live" || usingDerivDemo ? Math.min(10, bot.duration) : bot.duration;
           const stats = engineStats(state);
           const winRate = stats.resolved ? `${stats.winRate.toFixed(1)}%` : "—";
           return (
@@ -177,7 +182,7 @@ export function BotLab({
               <div className="bot-settings">
                 <label>Stake <span><span>$</span><input type="number" min={0.35} max={50} step={0.25} disabled={state.running} value={bot.stake} onChange={(event) => onUpdate(bot.id, { stake: Number(event.target.value) })} /></span></label>
                 <label>Payout <span><input type="number" min={1} max={100} step={1} disabled={state.running} value={bot.payout} onChange={(event) => onUpdate(bot.id, { payout: Number(event.target.value) })} /><i>%</i></span></label>
-                <label>Expiry <span><select disabled={state.running} value={bot.duration} onChange={(event) => onUpdate(bot.id, { duration: Number(event.target.value) })}><option value={1}>1 tick</option><option value={2}>2 ticks</option><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option></select></span></label>
+                <label>Expiry <span><select disabled={state.running} value={botExpiry} onChange={(event) => onUpdate(bot.id, { duration: Number(event.target.value) })}>{botExpiryUnit === "m" ? <><option value={5}>5 minutes</option><option value={10}>10 minutes</option></> : <><option value={1}>1 tick</option><option value={2}>2 ticks</option><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option></>}</select></span></label>
                 <label>Strategy <span><select disabled={state.running} value={bot.strategy} onChange={(event) => onUpdate(bot.id, { strategy: event.target.value === "recovery" ? "recovery" : "sma-cross" })}><option value="sma-cross">Fixed stake</option><option value="recovery">Recovery</option></select></span></label>
                 {mode === "live" || usingDerivDemo
                   ? <label>Account balance <span><strong>{selectedAccount?.balance != null ? `$${selectedAccount.balance.toFixed(2)}` : derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—"}</strong></span></label>

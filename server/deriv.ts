@@ -203,6 +203,7 @@ export class DerivSession {
     direction: "rise" | "fall";
     stake: number;
     durationTicks: number;
+    durationUnit?: "t" | "m";
     token: string;
     /** PAT mode: trade THIS account (OTP socket is per account). */
     accountId?: string;
@@ -218,7 +219,7 @@ export class DerivSession {
         contract_type: input.direction === "rise" ? "CALL" : "PUT",
         currency: "USD",
         duration,
-        duration_unit: "t",
+        duration_unit: input.durationUnit ?? "t",
         // PAT OTP sockets use Deriv's new Options API schema; classic token
         // sockets use the legacy v3 schema. The market code itself is unchanged.
         ...(isPatMode() ? { underlying_symbol: input.symbol } : { symbol: input.symbol }),

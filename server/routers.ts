@@ -79,6 +79,7 @@ export const derivRouter = router({
         direction: z.enum(["rise", "fall"]),
         stake: z.number().positive().max(MAX_LIVE_STAKE),
         durationTicks: z.number().int().min(1).max(MAX_LIVE_DURATION_TICKS),
+        durationUnit: z.enum(["t", "m"]).optional(),
         /** PAT mode: the Deriv account this order belongs to. */
         accountId: z.string().regex(/^[A-Za-z0-9-]{3,40}$/).optional(),
       }),
@@ -95,6 +96,7 @@ export const derivRouter = router({
         direction: input.direction,
         stake: input.stake,
         durationTicks: input.durationTicks,
+        durationUnit: input.durationUnit,
         token: ENV.derivToken,
         accountId: input.accountId,
       });
