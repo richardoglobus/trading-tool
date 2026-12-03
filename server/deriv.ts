@@ -242,14 +242,26 @@ export class DerivSession {
   }
 
   /** Ask once whether a contract has settled, and its realized profit. */
-  async contractStatus(contractId: number, accountId?: string): Promise<{ sold: boolean; profit: number | null }> {
+  async contractStatus(contractId: number, accountId?: string): Promise<{ sold: boolean; profit: number | null; canSell: boolean }> {
     const response = await this.request({ proposal_open_contract: 1, contract_id: contractId }, accountId);
     const contract = response.proposal_open_contract as
-      | { is_sold?: unknown; profit?: unknown; status?: unknown }
+      | { is_sold?: unknown; is_valid_to_sell?: unknown; profit?: unknown; status?: unknown }
       | undefined;
     const sold = contract?.is_sold === true || contract?.status === "sold" || contract?.status === "won" || contract?.status === "lost";
     const profit = Number(contract?.profit);
-    return { sold, profit: Number.isFinite(profit) ? profit : null };
+    const canSell = contract?.is_valid_to_sell === true || contract?.is_valid_to_sell === 1 || contract?.is_valid_to_sell === "1";
+    return { sold, profit: Number.isFinite(profit) ? profit : null, canSell };
+  }
+
+  /** Sell an open contract at the best currently available price. */
+  async sellContract(contractId: number, token: string, accountId?: string): Promise<{ profit: number | null }> {
+    if (!isPatMode()) await this.authorize(token);
+    const beforeSell = await this.contractStatus(contractId, accountId);
+    if (beforeSell.sold) throw new Error("This contract has already settled.");
+    if (!beforeSell.canSell) throw new Error("Deriv does not allow this contract to be closed early.");
+    await this.request({ sell: contractId, price: 0 }, accountId);
+    const result = await this.contractStatus(contractId, accountId);
+    return { profit: result.profit };
   }
 
   close() {

@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, History, LoaderCircle, TrendingDown, TrendingUp } from "lucide-react";
 import type { Market } from "@/components/MarketScanner";
 import type { BotConfig } from "@/hooks/useBots";
-import type { EngineState, TradeMode, TradeRecord } from "@/lib/paperEngine";
+import { getOpenTrades, type EngineState, type TradeMode, type TradeRecord } from "@/lib/paperEngine";
 import type { Tick } from "@/lib/indicators";
 import { formatPrice } from "@/lib/indicators";
 
@@ -11,6 +11,7 @@ export type OpenPosition = {
   direction: "rise" | "fall";
   entry: number;
   stake: number;
+  payout: number;
   remaining: number;
   resolution: "simulated" | "live";
   accountIsDemo?: boolean;
@@ -55,15 +56,14 @@ export function PositionsPanel({
   // Open positions: the manual run + every bot with a pending trade.
   const openPositions: OpenPosition[] = [];
   const addPosition = (source: string, symbol: string, state: EngineState) => {
-    const pending = state.pending;
-    if (!pending) return;
     const latestTick = (ticksBySymbol[symbol] ?? []).slice(-1)[0];
-    openPositions.push({
+    for (const pending of getOpenTrades(state)) openPositions.push({
       source,
       symbol,
       direction: pending.direction,
       entry: pending.entry,
       stake: pending.stake,
+      payout: pending.payout,
       remaining: pending.resolution === "live" ? -1 : pending.remaining,
       resolution: pending.resolution,
       accountIsDemo: pending.accountIsDemo,
@@ -79,11 +79,7 @@ export function PositionsPanel({
     if (position.resolution === "live" || position.currentPrice === null) return null;
     const won = position.direction === "rise" ? position.currentPrice > position.entry : position.currentPrice < position.entry;
     if (won) {
-      const state = position.source === "MANUAL RUN"
-        ? paperState
-        : states[bots.find((bot) => bot.name === position.source)?.id ?? ""];
-      const payout = state?.pending?.payout ?? 90;
-      return position.stake * (payout / 100);
+      return position.stake * (position.payout / 100);
     }
     return -position.stake;
   };

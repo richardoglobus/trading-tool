@@ -112,6 +112,14 @@ export const derivRouter = router({
       }
       return getDerivSession().contractStatus(input.contractId, input.accountId);
     }),
+
+  /** Close a user-selected contract at Deriv's current sale price. */
+  sellContract: adminProcedure
+    .input(z.object({ contractId: z.number().int().positive(), accountId: z.string().regex(/^[A-Za-z0-9-]{3,40}$/).optional() }))
+    .mutation(async ({ input }) => {
+      if (!isLiveTradingAllowed()) throw new Error("Trading is not enabled on the server.");
+      return getDerivSession().sellContract(input.contractId, ENV.derivToken, input.accountId);
+    }),
 });
 
 const workspaceRouter = router({

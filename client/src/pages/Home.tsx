@@ -33,6 +33,7 @@ import { derivDurationUnit } from "@shared/trading";
 import { useWorkspaceSync } from "@/hooks/useWorkspaceSync";
 import { TIMEFRAMES, type TimeframeSeconds } from "@/lib/candles";
 import { crossoverDirection, evenOdd, formatPrice, formatTime, smaFromTicks } from "@/lib/indicators";
+import { getOpenTrades } from "@/lib/paperEngine";
 
 const MARKETS: Market[] = [
   { symbol: "1HZ100V", label: "Volatility 100 (1s)", short: "V100 · 1s", category: "Volatility indices" },
@@ -88,6 +89,8 @@ export default function Home() {
   const [riskPercent, setRiskPercent] = useState(1);
   const [takeProfitPrice, setTakeProfitPrice] = useState("");
   const [stopLossPrice, setStopLossPrice] = useState("");
+  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
+  const [chartLevelMode, setChartLevelMode] = useState<"takeProfitPrice" | "stopLossPrice" | null>(null);
   const [showLiveConfirm, setShowLiveConfirm] = useState(false);
   const [liveConfirmText, setLiveConfirmText] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() => {
@@ -151,6 +154,16 @@ export default function Home() {
   const fastSma = useMemo(() => smaFromTicks(ticks, 5), [ticks]);
   const slowSma = useMemo(() => smaFromTicks(ticks, 20), [ticks]);
   const direction = crossoverDirection(ticks, 5, 20);
+  const momentumDirection = (back: number): "rise" | "fall" | "flat" => {
+    const previous = ticks[ticks.length - 1 - back];
+    if (!latest || !previous || latest.quote === previous.quote) return "flat";
+    return latest.quote > previous.quote ? "rise" : "fall";
+  };
+  const shortMomentum = momentumDirection(5);
+  const windowMomentum = momentumDirection(20);
+  const scanAgreement = direction === "flat" ? 0 : Number(shortMomentum === direction) + Number(windowMomentum === direction);
+  const hasScanData = status === "live" && ticks.length >= 20;
+  const scanSignal = hasScanData && scanAgreement === 2 ? direction : "flat";
   const { even: evens, odd: odds } = evenOdd(prices);
   const selectedMarket = MARKETS.find((market) => market.symbol === symbol) ?? MARKETS[0];
   const signalReady = status === "live" && ticks.length >= 20;
@@ -215,7 +228,7 @@ export default function Home() {
     runConfig,
     takeProfitPrice,
     stopLossPrice,
-    paperState: { ...paper.state, running: false, pending: null },
+    paperState: { ...paper.state, running: false, pending: null, additionalPending: [] },
     bots: bots.bots,
     botStates: Object.fromEntries(Object.entries(bots.states).map(([id, state]) => [id, {
       running: false,
@@ -234,16 +247,15 @@ export default function Home() {
 
   const dockPositions: DockPosition[] = [];
   const addDockPosition = (source: string, marketSymbol: string, state: typeof paper.state) => {
-    if (!state.pending) return;
-    dockPositions.push({
+    for (const position of getOpenTrades(state)) dockPositions.push({
       source,
       symbol: MARKETS.find((market) => market.symbol === marketSymbol)?.short ?? marketSymbol,
-      direction: state.pending.direction,
-      entry: state.pending.entry,
-      stake: state.pending.stake,
-      remaining: state.pending.resolution === "live" ? -1 : state.pending.remaining,
+      direction: position.direction,
+      entry: position.entry,
+      stake: position.stake,
+      remaining: position.resolution === "live" ? -1 : position.remaining,
       currentPrice: (marketSymbol === symbol ? ticks : scanner.ticksBySymbol[marketSymbol] ?? []).slice(-1)[0]?.quote ?? null,
-      accountIsDemo: state.pending.accountIsDemo,
+      accountIsDemo: position.accountIsDemo,
     });
   };
   addDockPosition("MANUAL", symbol, paper.state);
@@ -252,32 +264,38 @@ export default function Home() {
     ...paper.state.history.map((trade) => ({ ...trade, source: "MANUAL", symbol: MARKETS.find((market) => market.symbol === symbol)?.short ?? symbol })),
     ...bots.bots.flatMap((bot) => (bots.states[bot.id]?.history ?? []).map((trade) => ({ ...trade, source: bot.name, symbol: MARKETS.find((market) => market.symbol === bot.market)?.short ?? bot.market }))),
   ].sort((a, b) => b.epoch - a.epoch);
-  const chartTradeLevels: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string }[] = [];
+  const chartTradeLevels: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string; editable?: boolean; selected?: boolean }[] = [];
   const addChartTrade = (id: string, source: string, marketSymbol: string, state: typeof paper.state) => {
-    const pending = state.pending;
-    if (!pending || marketSymbol !== symbol) return;
-    const currentQuote = latest?.quote;
-    const projected = pending.resolution === "live"
-      ? pending.accountIsDemo ? "DERIV DEMO" : "DERIV LIVE"
-      : currentQuote !== undefined && (pending.direction === "rise" ? currentQuote > pending.entry : currentQuote < pending.entry)
-        ? `+$${(pending.stake * pending.payout / 100).toFixed(2)}`
-        : `−$${pending.stake.toFixed(2)}`;
-    chartTradeLevels.push({
-      id,
-      source,
-      direction: pending.direction,
-      entry: pending.entry,
-      ...(pending.origin === "manual" ? { takeProfitPrice: pending.takeProfitPrice, stopLossPrice: pending.stopLossPrice } : {}),
-      pnlLabel: projected,
-    });
+    if (marketSymbol !== symbol) return;
+    for (const pending of getOpenTrades(state)) {
+      const tradeId = pending.id ?? `legacy-${pending.contractId ?? pending.entry}`;
+      const currentQuote = latest?.quote;
+      const projected = pending.resolution === "live"
+        ? pending.accountIsDemo ? "DERIV DEMO" : "DERIV LIVE"
+        : currentQuote !== undefined && (pending.direction === "rise" ? currentQuote > pending.entry : currentQuote < pending.entry)
+          ? `+$${(pending.stake * pending.payout / 100).toFixed(2)}`
+          : `−$${pending.stake.toFixed(2)}`;
+      chartTradeLevels.push({
+        id: tradeId,
+        source: `${source}${getOpenTrades(state).length > 1 ? ` #${getOpenTrades(state).indexOf(pending) + 1}` : ""}`,
+        direction: pending.direction,
+        entry: pending.entry,
+        ...(pending.origin === "manual" ? { takeProfitPrice: pending.takeProfitPrice, stopLossPrice: pending.stopLossPrice, editable: true } : {}),
+        selected: tradeId === selectedTradeId,
+        pnlLabel: projected,
+      });
+    }
   };
   addChartTrade("manual", "MANUAL", symbol, paper.state);
   for (const bot of bots.bots) addChartTrade(bot.id, bot.name, bot.market, bots.states[bot.id] ?? paper.state);
-  const manualFloatingPL = paper.state.pending && latest
-    ? (paper.state.pending.direction === "rise" ? latest.quote > paper.state.pending.entry : latest.quote < paper.state.pending.entry)
-      ? paper.state.pending.stake * paper.state.pending.payout / 100
-      : -paper.state.pending.stake
-    : 0;
+  const manualFloatingPL = getOpenTrades(paper.state).reduce((sum, position) => {
+    if (position.resolution === "live") return sum;
+    const quote = latest?.quote;
+    if (quote === undefined) return sum;
+    return sum + ((position.direction === "rise" ? quote > position.entry : quote < position.entry)
+      ? position.stake * position.payout / 100
+      : -position.stake);
+  }, 0);
   const manualBalance = accountSelectionPending || accountSelectionUnavailable
     ? 0
     : manualUsesDeriv && selectedAccountBalance !== null
@@ -415,6 +433,11 @@ export default function Home() {
             history={history}
             loadingHistory={status === "live" && history.length === 0 && TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history === true}
             tradeLevels={chartTradeLevels}
+            selectedTradeId={selectedTradeId}
+            levelMode={chartLevelMode}
+            onSelectTrade={(tradeId) => { setSelectedTradeId(tradeId); setChartLevelMode(null); }}
+            onSetTradeLevel={(tradeId, level, price) => paper.setTradeLevel(tradeId, level, price)}
+            onSetLevelMode={setChartLevelMode}
           />
           <div className="chart-footer"><span><Clock3 size={13} />Last update {formatTime(latest?.epoch)}</span><span>Public Deriv stream · {TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history ? "historical candles + live ticks" : "live ticks"}</span></div>
         </section>
@@ -432,7 +455,13 @@ export default function Home() {
           </article>
 
           <article className="panel signal-panel">
-            <div className="panel-heading"><div><span className="panel-kicker">TREND CHECK</span><h2>Moving averages</h2></div><span className="icon-tile"><Zap size={17} /></span></div>
+            <div className="panel-heading"><div><span className="panel-kicker">LIVE MARKET SCAN</span><h2>{selectedMarket.label}</h2></div><span className="icon-tile"><Zap size={17} /></span></div>
+            <div className={`market-scan-callout ${scanSignal}`}>
+              <div><span>SETUP</span><strong>{scanSignal === "rise" ? "BUY SETUP" : scanSignal === "fall" ? "SELL SETUP" : "WAIT · NO CLEAR SETUP"}</strong></div>
+              <b>{signalReady ? `${scanAgreement + (direction !== "flat" ? 1 : 0)}/3 checks aligned` : "Waiting for feed"}</b>
+              <p>{scanSignal === "rise" ? "5/20 trend and both momentum windows are rising." : scanSignal === "fall" ? "5/20 trend and both momentum windows are falling." : "Only a setup with trend and both momentum windows agreeing is shown."}</p>
+              <div className="market-scan-checks"><span className={direction !== "flat" ? direction : "flat"}>5/20 trend {direction.toUpperCase()}</span><span className={shortMomentum === direction && direction !== "flat" ? direction : "flat"}>5 tick move {shortMomentum.toUpperCase()}</span><span className={windowMomentum === direction && direction !== "flat" ? direction : "flat"}>20 tick move {windowMomentum.toUpperCase()}</span></div>
+            </div>
             <div className="signal-explainer"><span className="signal-explainer-icon"><Info size={15} /></span><span>INDICATOR, NOT PREDICTION</span></div>
             <div className="signal-hero">
               <div className={`signal-graphic ${direction}`}>
@@ -463,14 +492,14 @@ export default function Home() {
 
           <article className="panel stats-panel paper-panel">
             <div className="panel-heading"><div><span className="panel-kicker">{manualUsesDeriv ? "SELECTED DERIV ACCOUNT" : "PAPER STRATEGY LAB"}</span><h2>SMA {manualUsesDeriv ? "trade run" : "paper run"}</h2></div><span className="sim-tag"><span />{manualUsesDeriv ? bots.selectedAccount?.isDemo ? "DERIV DEMO" : "DERIV LIVE" : "PAPER MONEY"}</span></div>
-            <p className="paper-intro">{manualUsesDeriv ? "Manual and auto-signal orders use the selected Deriv account. Contracts settle on Deriv; price TP/SL fields only apply to paper trades." : "Mirrors the 5/20 Rise/Fall rule using live ticks. One simulated position at a time. For automated runs, use the bots below."}</p>
+            <p className="paper-intro">{manualUsesDeriv ? "Manual and auto-signal orders use the selected Deriv account. Use multiple open positions; chart TP/SL levels request an early close when reached." : "Mirrors the 5/20 Rise/Fall rule using live ticks. Multiple simulated positions can stay open at once; use the bots below for automatic entries."}</p>
             <div className="paper-controls">
               <label>Stake <span><span>$</span><input aria-label="Hypothetical stake in dollars" type="number" min="0.35" max="1000" step="0.25" value={runConfig.stake} disabled={paper.state.running} onChange={(event) => updateRunConfig("stake", Number(event.target.value))} /></span></label>
               <label>Win payout <span><input aria-label="Hypothetical net payout percent" type="number" min="1" max="500" step="1" value={runConfig.payout} disabled={paper.state.running} onChange={(event) => updateRunConfig("payout", Number(event.target.value))} /><i>%</i></span></label>
               <label>Expiry <span><select aria-label={expiryUnit === "m" ? "Expiry in minutes" : "Expiry in ticks"} value={effectiveDuration} disabled={paper.state.running} onChange={(event) => updateRunConfig("duration", Number(event.target.value))}>{expiryUnit === "m" ? <><option value={5}>5 minutes</option><option value={10}>10 minutes</option></> : <><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option>{!manualUsesDeriv && <option value={20}>20 ticks</option>}</>}</select></span></label>
             </div>
             <div className="trade-bar">
-              <button type="button" className="trade-sell" disabled={!manualTradeReady || paper.state.pending !== null} onClick={() => paper.openManual("fall")}>
+              <button type="button" className="trade-sell" disabled={!manualTradeReady} onClick={() => paper.openManual("fall")}>
                 <span>SELL</span><strong>{formatPrice(latest?.quote, precision)}</strong>
               </button>
               <div className="trade-bar-mid">
@@ -484,14 +513,13 @@ export default function Home() {
                     max={100}
                     step={0.01}
                     value={(runConfig.stake / 10).toFixed(2)}
-                    disabled={paper.state.pending !== null}
                     onChange={(event) => updateRunConfig("stake", Number(event.target.value) * 10)}
                   />
                   <button type="button" aria-label="Increase volume" onClick={() => updateRunConfig("stake", Math.min(1000, runConfig.stake + 0.1))}>+</button>
                 </div>
                 <small>stake ${runConfig.stake.toFixed(2)} · {runConfig.duration} ticks</small>
               </div>
-              <button type="button" className="trade-buy" disabled={!manualTradeReady || paper.state.pending !== null} onClick={() => paper.openManual("rise")}>
+              <button type="button" className="trade-buy" disabled={!manualTradeReady} onClick={() => paper.openManual("rise")}>
                 <span>BUY</span><strong>{formatPrice(latest?.quote, precision)}</strong>
               </button>
             </div>
@@ -610,8 +638,9 @@ export default function Home() {
         onBuy={() => paper.openManual("rise")}
         onSell={() => paper.openManual("fall")}
         canTrade={manualTradeReady}
-        pending={paper.state.pending !== null}
-        tradeStatus={!manualTradeReady ? accountSelectionPending ? "Checking the selected Deriv account…" : accountSelectionUnavailable ? bots.derivStatus?.authorizationError ?? "The selected account is unavailable. Reconnect Deriv or use Paper." : manualAccountBlocked ? "Selected REAL account is locked. Use the LIVE icon and type LIVE to authorize orders." : manualUsesDeriv && !bots.derivStatus?.authorized ? "The server has not authorized the selected Deriv account." : status === "live" ? "Waiting for the first market quote…" : `Market feed ${status}; manual orders unlock when it is live.` : paper.state.pending ? "Manual position open; wait for it to settle." : paper.state.lastResult}
+        pending={getOpenTrades(paper.state).length > 0}
+        openCount={getOpenTrades(paper.state).length}
+        tradeStatus={!manualTradeReady ? accountSelectionPending ? "Checking the selected Deriv account…" : accountSelectionUnavailable ? bots.derivStatus?.authorizationError ?? "The selected account is unavailable. Reconnect Deriv or use Paper." : manualAccountBlocked ? "Selected REAL account is locked. Use the LIVE icon and type LIVE to authorize orders." : manualUsesDeriv && !bots.derivStatus?.authorized ? "The server has not authorized the selected Deriv account." : status === "live" ? "Waiting for the first market quote…" : `Market feed ${status}; manual orders unlock when it is live.` : getOpenTrades(paper.state).length ? `${getOpenTrades(paper.state).length} manual position${getOpenTrades(paper.state).length === 1 ? "" : "s"} open. You can place another order.` : paper.state.lastResult}
         accountLabel={manualAccountLabel}
         manualBalance={manualBalance}
         manualEquity={manualEquity}

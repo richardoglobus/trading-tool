@@ -23,6 +23,7 @@ import type { Direction, Tick } from "./indicators";
 import { crossoverDirection, formatPrice } from "./indicators";
 
 export type PendingTrade = {
+  id?: string;
   direction: Exclude<Direction, "flat">;
   entry: number;
   remaining: number;
@@ -46,6 +47,7 @@ export type PendingTrade = {
   /** Optional demo price triggers. Live fixed-expiry contracts do not enforce these. */
   takeProfitPrice?: number;
   stopLossPrice?: number;
+  accountBalance?: number | null;
 };
 
 export type TradeMode = "demo" | "live";
@@ -83,6 +85,8 @@ export type TradeConfig = {
   strategy?: TradeStrategy;
   /** Optional starting bankroll. The engine refuses stakes above what is left. */
   bankroll?: number;
+  /** Selected Deriv account balance, used to reserve stake across open live trades. */
+  accountBalance?: number | null;
   /** Hard cap for recovery stakes (server caps live trades at $50). */
   maxStake?: number;
   /** When false the engine only resolves open trades — new ones come from the SELL/BUY buttons. */
@@ -99,6 +103,8 @@ export type EngineState = {
   net: number;
   tradesOpened: number;
   pending: PendingTrade | null;
+  /** Additional manually opened positions; bots continue using a single pending trade each. */
+  additionalPending?: PendingTrade[];
   lastResult: string;
   /** Remaining hypothetical bankroll (demo only; null = not tracked). */
   bankroll: number | null;
@@ -116,11 +122,16 @@ export const INITIAL_ENGINE: EngineState = {
   net: 0,
   tradesOpened: 0,
   pending: null,
+  additionalPending: [],
   lastResult: "Waiting for a valid signal.",
   bankroll: null,
   currentStake: 0,
   history: [],
 };
+
+export function getOpenTrades(state: Pick<EngineState, "pending" | "additionalPending">): PendingTrade[] {
+  return [...(state.pending ? [state.pending] : []), ...(state.additionalPending ?? [])];
+}
 
 /** Stake needed after cumulative `net` losses so one win recovers them plus one base-stake profit. */
 export function recoveryStake(
@@ -165,27 +176,41 @@ export function applyOutcome(
   finalQuote: number,
   closedEpoch: number,
   note?: string,
+  settledTrade?: PendingTrade,
 ): EngineState {
+  const trade = settledTrade ?? state.pending;
   const net = state.net + delta;
   // Keep account-routed settlements out of the local paper bankroll. The
   // selected Deriv account balance is fetched from Deriv and shown separately.
-  const accountRouted = state.pending?.resolution === "live";
+  const accountRouted = trade?.resolution === "live";
   const bankroll = accountRouted || state.bankroll === null
     ? state.bankroll
     : Math.round((state.bankroll + delta) * 100) / 100;
   const prefix = note ? `${note} ` : "";
   const record: TradeRecord = {
-    direction: state.pending?.direction ?? "rise",
-    entry: state.pending?.entry ?? finalQuote,
+    direction: trade?.direction ?? "rise",
+    entry: trade?.entry ?? finalQuote,
     final: outcome === "tie" ? finalQuote : finalQuote,
     outcome,
-    stake: state.pending?.stake ?? 0,
+    stake: trade?.stake ?? 0,
     delta,
     epoch: closedEpoch,
-    origin: state.pending?.origin ?? "signal",
-    ...(state.pending?.accountId ? { accountId: state.pending.accountId } : {}),
-    ...(state.pending?.accountIsDemo !== undefined ? { accountIsDemo: state.pending.accountIsDemo } : {}),
+    origin: trade?.origin ?? "signal",
+    ...(trade?.accountId ? { accountId: trade.accountId } : {}),
+    ...(trade?.accountIsDemo !== undefined ? { accountIsDemo: trade.accountIsDemo } : {}),
   };
+  const additional = state.additionalPending ?? [];
+  const settledId = trade?.id;
+  const isPrimary = !settledId || state.pending?.id === settledId || state.pending === trade;
+  const remainingAdditional = isPrimary
+    ? additional
+    : additional.filter((position) => position.id !== settledId);
+  const promoted = isPrimary && state.pending
+    ? remainingAdditional[0] ?? null
+    : state.pending;
+  const nextAdditional = isPrimary && state.pending
+    ? remainingAdditional.slice(1)
+    : remainingAdditional;
   const next: EngineState = {
     ...state,
     wins: state.wins + (outcome === "win" ? 1 : 0),
@@ -193,7 +218,8 @@ export function applyOutcome(
     ties: state.ties + (outcome === "tie" ? 1 : 0),
     net,
     bankroll,
-    pending: null,
+    pending: isPrimary ? promoted : state.pending,
+    additionalPending: nextAdditional,
     history: [record, ...state.history].slice(0, 20),
     lastResult: `${prefix}${outcome === "tie" ? "Trade tied" : outcome === "win" ? "Trade won" : "Trade lost"} (${delta >= 0 ? "+" : "−"}$${Math.abs(delta).toFixed(2)}).`,
   };
@@ -218,17 +244,23 @@ export function openManualTrade(
   direction: Exclude<Direction, "flat">,
   config: TradeConfig,
 ): EngineState {
-  if (state.pending) {
-    return { ...state, lastResult: `A trade is already open (${state.pending.direction.toUpperCase()}). One position at a time.` };
-  }
   const bankroll = state.bankroll === null ? config.bankroll ?? null : state.bankroll;
   const openStake = Math.min(config.maxStake ?? config.stake, config.stake);
-  if (config.mode !== "live" && bankroll !== null && openStake > bankroll) {
+  const openPositions = [state.pending, ...(state.additionalPending ?? [])]
+    .filter((position): position is PendingTrade => position !== null && position !== undefined);
+  const alreadyOpenDerivStake = openPositions.filter((position) => position.resolution === "live" && position.accountId === config.accountId).reduce((total, position) => total + position.stake, 0);
+  const alreadyOpenPaperStake = openPositions.filter((position) => position.resolution === "simulated").reduce((total, position) => total + position.stake, 0);
+  const availableAccountBalance = config.accountBalance == null ? null : config.accountBalance - alreadyOpenDerivStake;
+  if (config.mode === "live" && availableAccountBalance !== null && openStake > availableAccountBalance) {
+    return { ...state, lastResult: `Not enough selected Deriv balance — $${Math.max(0, availableAccountBalance).toFixed(2)} available after open positions.` };
+  }
+  const availablePaperBankroll = bankroll === null ? null : bankroll - alreadyOpenPaperStake;
+  if (config.mode !== "live" && availablePaperBankroll !== null && openStake > availablePaperBankroll) {
     return {
       ...state,
       running: true,
       bankroll,
-      lastResult: `Not enough balance — $${bankroll.toFixed(2)} left, this trade needs $${openStake.toFixed(2)}.`,
+      lastResult: `Not enough balance — $${Math.max(0, availablePaperBankroll).toFixed(2)} left after open positions; this trade needs $${openStake.toFixed(2)}.`,
     };
   }
   const validTakeProfit = config.takeProfitPrice !== undefined && Number.isFinite(config.takeProfitPrice)
@@ -240,6 +272,7 @@ export function openManualTrade(
   }
   const live = config.mode === "live";
   const pending: PendingTrade = {
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     direction,
     entry: tick.quote,
     remaining: config.duration,
@@ -254,7 +287,8 @@ export function openManualTrade(
   return {
     ...state,
     running: true,
-    pending,
+    pending: state.pending ?? pending,
+    additionalPending: state.pending ? [...(state.additionalPending ?? []), pending] : state.additionalPending ?? [],
     bankroll,
     currentStake: openStake,
     tradesOpened: state.tradesOpened + 1,
@@ -274,6 +308,31 @@ export function stepEngine(
   config: TradeConfig,
 ): EngineState {
   if (!state.running) return state;
+
+  // Process each extra manually opened paper position independently. Live
+  // contracts are settled by Deriv and are checked by the hook.
+  for (const position of [...(state.additionalPending ?? [])]) {
+    if (position.resolution === "live") continue;
+    const remaining = position.remaining - 1;
+    const hitTakeProfit = position.takeProfitPrice !== undefined
+      && (position.direction === "rise" ? freshTick.quote >= position.takeProfitPrice : freshTick.quote <= position.takeProfitPrice);
+    const hitStopLoss = position.stopLossPrice !== undefined
+      && (position.direction === "rise" ? freshTick.quote <= position.stopLossPrice : freshTick.quote >= position.stopLossPrice);
+    if (hitTakeProfit || hitStopLoss) {
+      const outcome = hitTakeProfit ? "win" : "loss";
+      const delta = hitTakeProfit ? position.stake * (position.payout / 100) : -position.stake;
+      state = applyOutcome(state, outcome, delta, config, freshTick.quote, freshTick.epoch, hitTakeProfit ? "Take profit hit:" : "Stop loss hit:", position);
+    } else if (remaining <= 0) {
+      const expiring = { ...position, remaining };
+      const result = resolveTrade(expiring, freshTick.quote);
+      state = applyOutcome(state, result.outcome, result.delta, config, freshTick.quote, freshTick.epoch, `Manual ${position.direction === "rise" ? "Buy" : "Sell"} after ${config.duration} ticks:`, expiring);
+    } else {
+      state = {
+        ...state,
+        additionalPending: (state.additionalPending ?? []).map((candidate) => candidate.id === position.id ? { ...candidate, remaining } : candidate),
+      };
+    }
+  }
 
   // 1) A trade is open.
   if (state.pending) {

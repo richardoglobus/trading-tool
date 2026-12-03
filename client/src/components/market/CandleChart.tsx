@@ -25,7 +25,12 @@ type Props = {
   /** Historical candles loaded from the feed (for M1…H1 views). */
   history?: { epoch: number; open: number; high: number; low: number; close: number }[];
   loadingHistory?: boolean;
-  tradeLevels?: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string }[];
+  tradeLevels?: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string; editable?: boolean; selected?: boolean }[];
+  selectedTradeId?: string | null;
+  levelMode?: "takeProfitPrice" | "stopLossPrice" | null;
+  onSelectTrade?: (tradeId: string) => void;
+  onSetTradeLevel?: (tradeId: string, level: "takeProfitPrice" | "stopLossPrice", price: number) => void;
+  onSetLevelMode?: (level: "takeProfitPrice" | "stopLossPrice" | null) => void;
 };
 
 /**
@@ -34,13 +39,13 @@ type Props = {
  * - click-drag pans back through history
  * - +/- buttons zoom, ⟳ snaps back to the newest candle
  */
-export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, tradeLevels = [] }: Props) {
+export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, tradeLevels = [], selectedTradeId = null, levelMode = null, onSelectTrade, onSetTradeLevel, onSetLevelMode }: Props) {
   const live = useMemo(() => buildCandles(ticks, bucketSeconds), [ticks, bucketSeconds]);
   const all = useMemo(() => mergeHistory(history, live), [history, live]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [visible, setVisible] = useState(DEFAULT_VISIBLE);
   const [offset, setOffset] = useState(0); // candles hidden from the right edge (0 = newest visible)
-  const drag = useRef<{ startX: number; startOffset: number } | null>(null);
+  const drag = useRef<{ kind: "pan"; startX: number; startOffset: number } | { kind: "level"; tradeId: string; level: "takeProfitPrice" | "stopLossPrice" } | null>(null);
 
   // Reset the viewport when the timeframe or market changes the series.
   useEffect(() => {
@@ -143,13 +148,64 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
 
   const fmt = (v: number) => v.toFixed(precision);
 
-  // Drag handlers for panning.
+  const priceAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const svgY = point.matrixTransform(matrix.inverse()).y;
+    const plotHeight = HEIGHT - TIME_H - 12;
+    return min + ((HEIGHT - TIME_H - 6 - svgY) / plotHeight) * range;
+  };
+
+  // Drag the selected trade's levels; chart gestures elsewhere still pan.
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    drag.current = { startX: event.clientX, startOffset: offset };
-    (event.target as Element).setPointerCapture?.(event.pointerId);
+    const target = event.target as Element;
+    const entryId = target.closest("[data-trade-entry]")?.getAttribute("data-trade-entry");
+    if (entryId) {
+      onSelectTrade?.(entryId);
+      event.preventDefault();
+      return;
+    }
+    const levelTarget = target.closest("[data-trade-level]");
+    const levelTradeId = levelTarget?.getAttribute("data-trade-level");
+    const levelKind = levelTarget?.getAttribute("data-level-kind");
+    const trade = tradeLevels.find((candidate) => candidate.id === levelTradeId);
+    if (levelTradeId && trade?.editable && (levelKind === "takeProfitPrice" || levelKind === "stopLossPrice")) {
+      onSelectTrade?.(levelTradeId);
+      drag.current = { kind: "level", tradeId: levelTradeId, level: levelKind };
+      (event.target as Element).setPointerCapture?.(event.pointerId);
+      return;
+    }
+    if (selectedTradeId && levelMode) {
+      const svg = svgRef.current;
+      const matrix = svg?.getScreenCTM();
+      if (svg && matrix) {
+        const point = svg.createSVGPoint();
+        point.x = event.clientX;
+        point.y = event.clientY;
+        if (point.matrixTransform(matrix.inverse()).x <= PLOT_W) {
+        const price = priceAtPointer(event);
+        if (price !== null) onSetTradeLevel?.(selectedTradeId, levelMode, price);
+        onSetLevelMode?.(null);
+        event.preventDefault();
+        return;
+        }
+      }
+    }
+    drag.current = { kind: "pan", startX: event.clientX, startOffset: offset };
+    target.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
     if (!drag.current) return;
+    if (drag.current.kind === "level") {
+      const price = priceAtPointer(event);
+      if (price !== null) onSetTradeLevel?.(drag.current.tradeId, drag.current.level, price);
+      return;
+    }
     const svg = svgRef.current;
     if (!svg) return;
     const scale = svg.clientWidth / (PLOT_W + PRICE_W);
@@ -167,6 +223,7 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         <button type="button" title="Zoom out" onClick={() => zoomBy(1.3)}>−</button>
         <button type="button" title="Back to the newest candle" onClick={snapToLatest} disabled={atLatest}>⟳</button>
         <span className="chart-zoominfo">{view.length} candles{!atLatest ? " · scrolled back" : ""} · scroll = zoom · drag = pan</span>
+        {selectedTradeId && tradeLevels.find((trade) => trade.id === selectedTradeId)?.editable && <span className="chart-level-tools"><button type="button" className={levelMode === "takeProfitPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "takeProfitPrice" ? null : "takeProfitPrice")}>Place TP</button><button type="button" className={levelMode === "stopLossPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "stopLossPrice" ? null : "stopLossPrice")}>Place SL</button><small>{levelMode ? "Click chart to place line" : "Drag a TP/SL line to adjust"}</small></span>}
       </div>
       <svg
         ref={svgRef}
@@ -216,19 +273,21 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
           </>
         )}
 
-        {tradeLevels.flatMap((trade) => [
-          { name: `${trade.direction === "rise" ? "BUY" : "SELL"} · ${trade.source}${trade.pnlLabel ? ` ${trade.pnlLabel}` : ""}`, value: trade.entry, color: trade.direction === "rise" ? "#56a8ff" : "#ff9a69", dash: "6 3", id: `${trade.id}-entry` },
-          ...(trade.takeProfitPrice === undefined ? [] : [{ name: "TP", value: trade.takeProfitPrice, color: "#26a69a", dash: "5 4", id: `${trade.id}-tp` }]),
-          ...(trade.stopLossPrice === undefined ? [] : [{ name: "SL", value: trade.stopLossPrice, color: "#ef5350", dash: "5 4", id: `${trade.id}-sl` }]),
-        ].map((level) => (
-          <g key={level.id}>
-            <line x1="0" x2={PLOT_W} y1={y(level.value)} y2={y(level.value)} stroke={level.color} strokeWidth="1.5" strokeDasharray={level.dash} opacity=".95" />
+        {tradeLevels.flatMap((trade) => {
+          const levels = [
+            { kind: "entry" as const, name: `${trade.direction === "rise" ? "BUY" : "SELL"} · ${trade.source}${trade.pnlLabel ? ` ${trade.pnlLabel}` : ""}`, value: trade.entry, color: trade.direction === "rise" ? "#56a8ff" : "#ff9a69", dash: "6 3", id: `${trade.id}-entry` },
+            ...(trade.takeProfitPrice === undefined ? [] : [{ kind: "takeProfitPrice" as const, name: `TP · ${trade.source}`, value: trade.takeProfitPrice, color: "#26a69a", dash: "5 4", id: `${trade.id}-tp` }]),
+            ...(trade.stopLossPrice === undefined ? [] : [{ kind: "stopLossPrice" as const, name: `SL · ${trade.source}`, value: trade.stopLossPrice, color: "#ef5350", dash: "5 4", id: `${trade.id}-sl` }]),
+          ];
+          return levels.map((level) => (
+          <g key={level.id} data-trade-entry={level.kind === "entry" ? trade.id : undefined} data-trade-level={level.kind !== "entry" && trade.editable ? trade.id : undefined} data-level-kind={level.kind !== "entry" ? level.kind : undefined} style={{ cursor: level.kind === "entry" || trade.editable ? "pointer" : undefined }}>
+            <line x1="0" x2={PLOT_W} y1={y(level.value)} y2={y(level.value)} stroke={level.color} strokeWidth={trade.selected ? 2.3 : 1.5} strokeDasharray={level.dash} opacity=".95" />
             <rect x="4" y={y(level.value) - 10} width={Math.min(PLOT_W - 8, level.name.length * 6.4 + 8)} height="15" rx="2" fill="#07100b" opacity=".94" />
             <text x="8" y={y(level.value) + 1.5} fill={level.color} fontSize="10" fontWeight="700" fontFamily="var(--mono)">{level.name} {fmt(level.value)}</text>
             <rect x={PLOT_W + 2} y={y(level.value) - 9} width={PRICE_W - 6} height="17" rx="2" fill={level.color} />
             <text x={PLOT_W + 6} y={y(level.value) + 3.5} fill="#04140f" fontSize="10.5" fontWeight="700" fontFamily="var(--mono)">{fmt(level.value)}</text>
           </g>
-        )))}
+        ));})}
 
         {atLatest && (
           <>
