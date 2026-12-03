@@ -64,12 +64,13 @@ export function BotLab({
   onUpdate: (id: string, patch: Partial<Omit<BotConfig, "id">>) => void;
 }) {
   const runningCount = bots.filter((bot) => states[bot.id]?.running).length;
+  const usingDerivDemo = mode === "demo" && Boolean(selectedAccount?.isDemo && derivStatus?.authorized);
 
   return (
     <section className={`panel bots-panel ${mode === "live" ? "bots-live" : ""}`}>
       <div className="panel-heading">
         <div><span className="panel-kicker">AUTOMATION LAB</span><h2>Trading bots</h2></div>
-        <span className={`sim-tag ${mode === "live" ? "sim-tag-live" : ""}`}><span />{mode === "live" ? "REAL MONEY · AUTO" : "FAKE MONEY · AUTO"}</span>
+        <span className={`sim-tag ${mode === "live" ? "sim-tag-live" : ""}`}><span />{mode === "live" ? "REAL MONEY · AUTO" : usingDerivDemo ? "DERIV DEMO · AUTO" : "PAPER MONEY · AUTO"}</span>
       </div>
 
       <div className="mode-switch">
@@ -114,12 +115,12 @@ export function BotLab({
         ) : (
           <div className="mode-account mode-account-demo">
             <ShieldCheck size={14} />
-            <span>DEMO: simulated outcomes on the live public tick stream. No Deriv account is connected and no order is ever sent.</span>
+            <span>{usingDerivDemo ? `DERIV DEMO selected · bot orders use virtual funds on ${selectedAccount?.id}.` : "PAPER mode: simulated outcomes on the live public tick stream. No order is sent to Deriv."}</span>
           </div>
         )}
       </div>
 
-      <p className="bots-intro">Bots scan their assigned market on the live public feed and open trades automatically on the 5/20 SMA rule. {mode === "live" ? "LIVE MODE ACTIVE: real orders flow through the server's admin-only API." : "Everything stays on this page in demo mode."}</p>
+      <p className="bots-intro">Bots scan their assigned market on the live public feed and open trades automatically on the 5/20 SMA rule. {mode === "live" ? "LIVE MODE ACTIVE: real orders flow through the server's admin-only API." : usingDerivDemo ? "Deriv Demo mode: orders use the selected Deriv account's virtual funds." : "Everything stays on this page in paper mode."}</p>
 
       <div className="bots-toolbar">
         <button type="button" className="button-primary" onClick={() => onAdd(markets[0]?.symbol ?? "1HZ100V")}><Plus size={15} />New bot</button>
@@ -127,12 +128,12 @@ export function BotLab({
           <div><span>RUNNING</span><strong>{runningCount}/{bots.length}</strong></div>
           <div><span>TOTAL TRADES</span><strong>{totals.trades}</strong></div>
           <div><span>W / L / TIE</span><strong>{totals.wins} / {totals.losses} / {totals.ties}</strong></div>
-          <div><span>ALL BOTS {mode === "live" ? "REAL" : ""} P/L</span><strong className={totals.net > 0 ? "result-green" : totals.net < 0 ? "result-red" : ""}>{totals.net >= 0 ? "+" : ""}${totals.net.toFixed(2)}</strong></div>
+          <div><span>ALL BOTS {mode === "live" ? "REAL" : usingDerivDemo ? "DEMO" : ""} P/L</span><strong className={totals.net > 0 ? "result-green" : totals.net < 0 ? "result-red" : ""}>{totals.net >= 0 ? "+" : ""}${totals.net.toFixed(2)}</strong></div>
         </div>
       </div>
 
       {bots.length === 0 && (
-        <div className="bots-empty"><Bot size={20} /><span>No bots yet. Create one and press start — it will trade its market automatically ({mode === "live" ? "real contracts" : "simulated"}).</span></div>
+        <div className="bots-empty"><Bot size={20} /><span>No bots yet. Create one and press start — it will trade its market automatically ({mode === "live" ? "real contracts" : usingDerivDemo ? "Deriv Demo virtual contracts" : "simulated trades"}).</span></div>
       )}
 
       <div className="bots-list">
@@ -189,8 +190,8 @@ export function BotLab({
                   {state.pending
                     ? state.pending.resolution === "live"
                       ? state.pending.contractId
-                        ? `LIVE ${state.pending.direction.toUpperCase()} contract #${state.pending.contractId} · waiting for settlement`
-                        : `Placing LIVE ${state.pending.direction.toUpperCase()} order…`
+                        ? `${state.pending.accountIsDemo ? "DERIV DEMO" : "DERIV LIVE"} ${state.pending.direction.toUpperCase()} contract #${state.pending.contractId} · waiting for settlement`
+                        : `Placing ${state.pending.accountIsDemo ? "DERIV DEMO" : "DERIV LIVE"} ${state.pending.direction.toUpperCase()} order…`
                       : `${state.pending.direction.toUpperCase()} · expires in ${state.pending.remaining} ticks`
                     : state.lastResult}
                 </span>
@@ -201,7 +202,7 @@ export function BotLab({
                 <div><span>LOSSES</span><strong className="result-red">{state.losses}</strong></div>
                 <div><span>WIN RATE</span><strong>{winRate}</strong></div>
                 <div><span>TRADES</span><strong>{stats.tradeCount}</strong></div>
-                <div><span>{mode === "live" ? "REAL P/L" : "P/L"}</span><strong className={state.net > 0 ? "result-green" : state.net < 0 ? "result-red" : ""}>{state.net >= 0 ? "+" : ""}${state.net.toFixed(2)}</strong></div>
+                <div><span>{mode === "live" ? "REAL P/L" : usingDerivDemo ? "DEMO P/L" : "P/L"}</span><strong className={state.net > 0 ? "result-green" : state.net < 0 ? "result-red" : ""}>{state.net >= 0 ? "+" : ""}${state.net.toFixed(2)}</strong></div>
                 <div><span>NEXT STAKE</span><strong>{state.currentStake > 0 ? `$${state.currentStake.toFixed(2)}` : "—"}</strong></div>
                 <div><span>{mode === "live" ? "ACCOUNT" : "BANKROLL"}</span><strong>{state.bankroll !== null ? `$${state.bankroll.toFixed(2)}` : mode === "live" && derivStatus?.balance != null ? `$${derivStatus.balance.toFixed(2)}` : "—"}</strong></div>
               </div>
@@ -215,7 +216,9 @@ export function BotLab({
         <span>
           {mode === "live"
             ? "LIVE MODE: orders are real. Deriv synthetic indices are high-risk random products; you can lose your entire stake. The bot's stop loss, the bankroll guard and the server's stake caps are your only automatic protections. Recovery sizing can grow stakes quickly after losses — the cap is $50 per trade. Bots can be stopped at any time; open contracts still settle."
-            : "Demo mode: strategy testing with hypothetical money only. A bot winning in the simulator does not mean it would win with real funds. The Recovery strategy increases stakes after losses to win back losses — this can escalate quickly; the bankroll guard stops the bot before it overcommits. No order is ever sent to Deriv in demo mode."}
+          : usingDerivDemo
+            ? "Deriv Demo mode uses virtual funds. Orders are routed to the selected Deriv Demo account, and Deriv settles their results. Demo performance does not predict real-account outcomes."
+            : "Paper mode: strategy testing with hypothetical money only. A bot winning in the simulator does not mean it would win with real funds. The Recovery strategy increases stakes after losses to win back losses — this can escalate quickly; the bankroll guard stops the bot before it overcommits. No order is sent to Deriv."}
         </span>
       </div>
     </section>

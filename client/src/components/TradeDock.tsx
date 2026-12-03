@@ -11,6 +11,7 @@ export type DockPosition = {
   stake: number;
   remaining: number;
   currentPrice: number | null;
+  accountIsDemo?: boolean;
 };
 export type DockHistory = TradeRecord & { source: string; symbol: string };
 
@@ -38,6 +39,7 @@ type Props = {
   positions: DockPosition[];
   history: DockHistory[];
   syncStatus: string;
+  accountLabel: string;
   onViewPositions: () => void;
 };
 
@@ -56,7 +58,7 @@ export function TradeDock(props: Props) {
             <div className="dock-position-row" key={`${position.source}-${index}`}>
               <span className={position.direction === "rise" ? "dir-buy" : "dir-sell"}>{position.direction === "rise" ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{position.direction === "rise" ? "BUY" : "SELL"}</span>
               <strong>{position.symbol} · ${position.stake.toFixed(2)}</strong>
-              <small>{formatPrice(position.entry, props.precision)} → {formatPrice(position.currentPrice ?? undefined, props.precision)} · {position.remaining < 0 ? "settling" : `${position.remaining} ticks`}</small>
+              <small>{formatPrice(position.entry, props.precision)} → {formatPrice(position.currentPrice ?? undefined, props.precision)} · {position.remaining < 0 ? position.accountIsDemo ? "Deriv Demo · settling" : "Deriv Live · settling" : `${position.remaining} ticks`}</small>
             </div>
           )) : <p className="dock-empty">No open positions.</p>}
           <div className="dock-list-title"><History size={13} /> RECENT CLOSED TRADES <span>{props.history.length}</span></div>
@@ -71,14 +73,14 @@ export function TradeDock(props: Props) {
           <p className="dock-sync-status">{props.syncStatus}</p>
         </div>
       )}
-      <div className="trade-dock-account" aria-label="Demo account progress">
-        <div><span>MANUAL ACCOUNT · DEMO</span><strong>${props.manualBalance.toFixed(2)}</strong></div>
-        <div title="Demo equity estimate: balance plus estimated open profit/loss"><span>EQUITY · EST</span><strong className={props.manualEquity >= props.manualBalance ? "result-green" : "result-red"}>${props.manualEquity.toFixed(2)}</strong></div>
-        <div title="Estimated open profit/loss from the current tick"><span>OPEN P/L · EST</span><strong className={props.manualFloatingPL >= 0 ? "result-green" : "result-red"}>{props.manualFloatingPL >= 0 ? "+" : "−"}${Math.abs(props.manualFloatingPL).toFixed(2)}</strong></div>
+      <div className="trade-dock-account" aria-label={`${props.accountLabel} progress`}>
+        <div><span>{props.accountLabel} · BALANCE</span><strong>${props.manualBalance.toFixed(2)}</strong></div>
+        <div title={props.accountLabel.startsWith("DERIV") ? "Balance only; Deriv contract settlements update after close." : "Demo equity estimate: balance plus estimated open profit/loss"}><span>{props.accountLabel.startsWith("DERIV") ? "EQUITY" : "EQUITY · EST"}</span><strong className={props.accountLabel.startsWith("DERIV") ? "" : props.manualEquity >= props.manualBalance ? "result-green" : "result-red"}>${props.manualEquity.toFixed(2)}</strong></div>
+        <div title={props.accountLabel.startsWith("DERIV") ? "Deriv reports the contract result after settlement." : "Estimated open profit/loss from the current tick"}><span>{props.accountLabel.startsWith("DERIV") ? "OPEN P/L" : "OPEN P/L · EST"}</span><strong className={props.accountLabel.startsWith("DERIV") ? "" : props.manualFloatingPL >= 0 ? "result-green" : "result-red"}>{props.accountLabel.startsWith("DERIV") ? props.pending ? "Settles on Deriv" : "—" : `${props.manualFloatingPL >= 0 ? "+" : "−"}$${Math.abs(props.manualFloatingPL).toFixed(2)}`}</strong></div>
         <div><span>NET P/L</span><strong className={props.manualNet >= 0 ? "result-green" : "result-red"}>{props.manualNet >= 0 ? "+" : "−"}${Math.abs(props.manualNet).toFixed(2)}</strong></div>
       </div>
       <div className="trade-dock-main">
-        <div className="dock-market"><span className="panel-kicker">{props.market}</span><strong>{formatPrice(props.price, props.precision)}</strong><small>DEMO · {props.pending ? "position open" : "ready"}</small></div>
+        <div className="dock-market"><span className="panel-kicker">{props.market}</span><strong>{formatPrice(props.price, props.precision)}</strong><small>{props.accountLabel} · {props.pending ? "position open" : "ready"}</small></div>
         <label className="dock-field">LOTS<input disabled={props.pending} type="number" min="0.01" max="100" step="0.01" value={(props.stake / 10).toFixed(2)} onChange={(event) => props.onStake(Number(event.target.value) * 10)} /></label>
         <label className="dock-field">EXPIRY<select disabled={props.pending} value={props.duration} onChange={(event) => props.onDuration(Number(event.target.value))}><option value={3}>3 ticks</option><option value={5}>5 ticks</option><option value={10}>10 ticks</option><option value={20}>20 ticks</option></select></label>
         <label className="dock-field dock-level">TP PRICE<input disabled={props.pending} aria-label="Take profit price" inputMode="decimal" placeholder="Optional" value={props.takeProfit} onChange={(event) => props.onTakeProfit(event.target.value)} /></label>
@@ -88,7 +90,7 @@ export function TradeDock(props: Props) {
         <button type="button" className={`dock-positions ${showTrades ? "active" : ""}`} onClick={() => setShowTrades((current) => !current)}><Layers3 size={16} /><span>Positions</span><b>{props.positions.length}</b></button>
       </div>
       <p className="dock-trade-status" role="status">{props.tradeStatus}</p>
-      <p className="dock-risk-note">Manual Buy/Sell is demo only. Live mode applies to bots after confirmation. Demo TP/SL triggers on price ticks.</p>
+      <p className="dock-risk-note">{props.accountLabel.startsWith("DERIV REAL") ? "REAL account orders require the typed LIVE confirmation. Deriv fixed-expiry contracts do not enforce chart TP/SL levels." : props.accountLabel.startsWith("DERIV DEMO") ? "Orders use Deriv Demo virtual funds. Deriv fixed-expiry contracts do not enforce chart TP/SL levels." : "Paper trades are simulated locally. TP/SL triggers on price ticks."}</p>
     </aside>
   );
 }

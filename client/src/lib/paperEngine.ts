@@ -34,6 +34,11 @@ export type PendingTrade = {
   resolution: "simulated" | "live";
   /** Present for live trades once the server confirms the order. */
   contractId?: number;
+  /** Deriv account that owns this contract; keep it with the trade if selection changes. */
+  accountId?: string;
+  accountIsDemo?: boolean;
+  accountBalance?: number | null;
+  symbol?: string;
   /** True while the live order is being placed. */
   placing?: boolean;
   /** How this trade was opened. */
@@ -55,6 +60,8 @@ export type TradeRecord = {
   delta: number;
   epoch: number;
   origin: "signal" | "manual";
+  accountId?: string;
+  accountIsDemo?: boolean;
 };
 
 export type TradeConfig = {
@@ -169,6 +176,8 @@ export function applyOutcome(
     delta,
     epoch: closedEpoch,
     origin: state.pending?.origin ?? "signal",
+    ...(state.pending?.accountId ? { accountId: state.pending.accountId } : {}),
+    ...(state.pending?.accountIsDemo !== undefined ? { accountIsDemo: state.pending.accountIsDemo } : {}),
   };
   const next: EngineState = {
     ...state,
@@ -207,7 +216,7 @@ export function openManualTrade(
   }
   const bankroll = state.bankroll === null ? config.bankroll ?? null : state.bankroll;
   const openStake = Math.min(config.maxStake ?? config.stake, config.stake);
-  if (bankroll !== null && openStake > bankroll) {
+  if (config.mode !== "live" && bankroll !== null && openStake > bankroll) {
     return {
       ...state,
       running: true,
