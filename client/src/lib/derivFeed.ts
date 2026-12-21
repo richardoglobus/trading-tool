@@ -90,7 +90,7 @@ export function openDerivFeed(
     const current = socket;
 
     messageTimer = setTimeout(() => {
-      if (!closed && !receivedTick && current.readyState === WebSocket.OPEN) {
+      if (!closed && !receivedTick && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) {
         handlers.onError("No tick response yet; trying another public feed address.");
         current.close();
       }
@@ -200,59 +200,61 @@ export function openDerivFeed(
  */
 export function fetchDerivCandles(symbol: string, granularity: number, count = 500, signal?: AbortSignal): Promise<HistoryCandle[]> {
   return new Promise((resolve, reject) => {
-    let endpointIndex = 0;
+    const sockets: WebSocket[] = [];
     let finished = false;
-    let socket: WebSocket | null = null;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const onAbort = () => finish(new Error("aborted"));
     const finish = (error: Error | null, candles: HistoryCandle[] = []) => {
       if (finished) return;
       finished = true;
       if (timer) clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (socket) {
+      for (const socket of sockets) {
         socket.onclose = null;
+        socket.onerror = null;
         socket.onmessage = null;
         try { socket.close(); } catch { /* already closed */ }
       }
       if (error) reject(error);
       else resolve(candles);
     };
+    const onAbort = () => finish(new Error("aborted"));
+    const fail = () => {
+      if (++failures >= FEED_ENDPOINTS.length) finish(new Error("Could not load higher-timeframe candles."));
+    };
 
-    const tryNext = () => {
-      if (finished) return;
-      if (timer) clearTimeout(timer);
-      if (socket) {
-        socket.onclose = null;
-        socket.onmessage = null;
-        try { socket.close(); } catch { /* already closed */ }
-        socket = null;
-      }
-      if (endpointIndex >= FEED_ENDPOINTS.length) {
-        finish(new Error("Could not load higher-timeframe candles."));
-        return;
-      }
-      let current: WebSocket;
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => finish(new Error("Candle history timed out.")), 12000);
+
+    for (const endpoint of FEED_ENDPOINTS) {
+      let socket: WebSocket;
       try {
-        current = new WebSocket(FEED_ENDPOINTS[endpointIndex++]);
-      } catch {
-        tryNext();
-        return;
-      }
-      socket = current;
-      timer = setTimeout(tryNext, 12000);
-      current.onopen = () => {
-        current.send(JSON.stringify({
-          ticks_history: symbol, adjust_start_time: 1, count,
-          end: "latest", style: "candles", granularity, req_id: 900,
-        }));
+        socket = new WebSocket(endpoint);
+        sockets.push(socket);
+      } catch { fail(); continue; }
+      let failed = false;
+      const markFailed = () => {
+        if (failed || finished) return;
+        failed = true;
+        fail();
+        try { socket.close(); } catch { /* already closed */ }
       };
-      current.onmessage = (event) => {
-        if (socket !== current || finished) return;
+      socket.onopen = () => {
+        if (finished) return;
+        try {
+          socket.send(JSON.stringify({
+            ticks_history: symbol, adjust_start_time: 1, count,
+            end: "latest", style: "candles", granularity, req_id: 900,
+          }));
+        } catch { markFailed(); }
+      };
+      socket.onmessage = (event) => {
+        if (finished || failed) return;
         try {
           const data = JSON.parse(String(event.data));
-          if (data?.error) { tryNext(); return; }
+          if (data?.error) { markFailed(); return; }
           if (data?.msg_type !== "candles" || !Array.isArray(data.candles)) return;
           const out: HistoryCandle[] = [];
           for (const candle of data.candles) {
@@ -268,15 +270,12 @@ export function fetchDerivCandles(symbol: string, granularity: number, count = 5
               low: Number.isFinite(low) ? low : Math.min(open, close),
             });
           }
-          finish(null, out);
+          if (out.length) finish(null, out);
+          else markFailed();
         } catch { /* ignore malformed frame */ }
       };
-      current.onclose = () => { if (socket === current) tryNext(); };
-      current.onerror = () => { if (socket === current) tryNext(); };
-    };
-
-    if (signal?.aborted) { finish(new Error("aborted")); return; }
-    signal?.addEventListener("abort", onAbort, { once: true });
-    tryNext();
+      socket.onerror = markFailed;
+      socket.onclose = markFailed;
+    }
   });
 }

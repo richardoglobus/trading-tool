@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ChartDrawingLayer, type ChartDrawing, type DrawingPoint, type DrawingTool } from "./ChartDrawings";
 import type { Tick } from "@/lib/indicators";
 import { analyze, nearestZones } from "@/lib/analysis";
 import type { HistoryCandle } from "@/lib/derivFeed";
@@ -36,6 +37,8 @@ type Props = {
   levelMode?: "takeProfitPrice" | "stopLossPrice" | null;
   onSelectTrade?: (tradeId: string) => void;
   onSetTradeLevel?: (tradeId: string, level: "takeProfitPrice" | "stopLossPrice", price: number) => void;
+  drawings?: ChartDrawing[];
+  onDrawingsChange?: (drawings: ChartDrawing[]) => void;
   onSetLevelMode?: (level: "takeProfitPrice" | "stopLossPrice" | null) => void;
 };
 
@@ -45,7 +48,7 @@ type Props = {
  * - click-drag pans back through history
  * - +/- buttons zoom, ⟳ snaps back to the newest candle
  */
-export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, zoneHistory = [], showAnalysis = false, tradeLevels = [], selectedTradeId = null, levelMode = null, onSelectTrade, onSetTradeLevel, onSetLevelMode }: Props) {
+export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, zoneHistory = [], showAnalysis = false, tradeLevels = [], selectedTradeId = null, levelMode = null, onSelectTrade, onSetTradeLevel, onSetLevelMode, drawings = [], onDrawingsChange }: Props) {
   const live = useMemo(() => buildCandles(ticks, bucketSeconds), [ticks, bucketSeconds]);
   const all = useMemo(() => mergeHistory(history, live), [history, live]);
   // Zones come from H4 (when viewing a lower timeframe); structure comes from the viewed chart.
@@ -57,7 +60,44 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [visible, setVisible] = useState(DEFAULT_VISIBLE);
   const [offset, setOffset] = useState(0); // candles hidden from the right edge (0 = newest visible)
-  const drag = useRef<{ kind: "pan"; startX: number; startOffset: number } | { kind: "level"; tradeId: string; level: "takeProfitPrice" | "stopLossPrice" } | null>(null);
+  const [tool, setTool] = useState<DrawingTool>("select");
+  const [selectedDrawing, setSelectedDrawing] = useState<string | null>(null);
+  const [undoStack, setUndoStack] = useState<ChartDrawing[][]>([]);
+  const [redoStack, setRedoStack] = useState<ChartDrawing[][]>([]);
+  const [crosshair, setCrosshair] = useState<{ x: number; y: number } | null>(null);
+  const [scaleFactor, setScaleFactor] = useState(1);
+  const [levelPreview, setLevelPreview] = useState<{ tradeId: string; level: "takeProfitPrice" | "stopLossPrice"; price: number; valid: boolean } | null>(null);
+  const [confirmation, setConfirmation] = useState<typeof levelPreview>(null);
+  const [skipConfirm, setSkipConfirm] = useState(false);
+  const [levelMessage, setLevelMessage] = useState("");
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        drag.current = null; setLevelPreview(null); setConfirmation(null); setLevelMessage("");
+      }
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, []);
+  const changeDrawings = (next: ChartDrawing[]) => {
+    setUndoStack((stack) => [...stack.slice(-49), drawings]);
+    setRedoStack([]);
+    onDrawingsChange?.(next);
+  };
+  const undo = () => {
+    const previous = undoStack[undoStack.length - 1];
+    if (!previous) return;
+    setRedoStack((stack) => [...stack, drawings]); setUndoStack((stack) => stack.slice(0, -1));
+    onDrawingsChange?.(previous); setSelectedDrawing(null);
+  };
+  const redo = () => {
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setUndoStack((stack) => [...stack, drawings]); setRedoStack((stack) => stack.slice(0, -1));
+    onDrawingsChange?.(next); setSelectedDrawing(null);
+  };
+  const editDrawing = (patch: Partial<ChartDrawing>) => changeDrawings(drawings.map((d) => d.id === selectedDrawing ? { ...d, ...patch } : d));
+  const drag = useRef<{ kind: "pan"; startX: number; startOffset: number } | { kind: "level"; tradeId: string; level: "takeProfitPrice" | "stopLossPrice"; price?: number } | { kind: "scale"; startY: number; factor: number } | null>(null);
 
   // Reset the viewport when the timeframe or market changes the series.
   useEffect(() => {
@@ -137,6 +177,11 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
   const pad = (max - min) * 0.06 || Math.max(1e-6, max * 0.001);
   min -= pad;
   max += pad;
+  if (scaleFactor !== 1) {
+    const center = (min + max) / 2;
+    const half = (max - min) / 2 * scaleFactor;
+    min = center - half; max = center + half;
+  }
   const range = max - min || 1;
 
   const y = (price: number) =>
@@ -169,6 +214,40 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
   const swingColor = (label: string) => (label === "HH" || label === "HL" ? "#6cb6ff" : label === "LH" || label === "LL" ? "#ffa05c" : SCALE_TEXT);
   const keyLevel = analysis?.keyLevel && analysis.keyLevel.price >= min && analysis.keyLevel.price <= max ? analysis.keyLevel : null;
 
+  const svgPoint = (event: React.PointerEvent<SVGElement>) => {
+    const svg = svgRef.current, matrix = svg?.getScreenCTM();
+    if (!svg || !matrix) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX; point.y = event.clientY;
+    return point.matrixTransform(matrix.inverse());
+  };
+  const drawingPoint = (event: React.PointerEvent<SVGElement>): DrawingPoint | null => {
+    const point = svgPoint(event);
+    if (!point || point.x < 0 || point.x > PLOT_W || point.y < 0 || point.y > HEIGHT - TIME_H) return null;
+    const index = Math.max(0, Math.min(view.length - 1, Math.round((point.x - 8 - slot / 2) / slot)));
+    return { time: view[index].t, price: Number((min + ((HEIGHT - TIME_H - 6 - point.y) / (HEIGHT - TIME_H - 12)) * range).toFixed(precision)) };
+  };
+  const xForTime = (time: number) => {
+    const index = all.findIndex((c) => c.t >= time);
+    const absolute = index < 0 ? all.length - 1 + (time - all[all.length - 1].t) / bucketSeconds :
+      index === 0 ? (time - all[0].t) / bucketSeconds :
+      index - 1 + (time - all[index - 1].t) / (all[index].t - all[index - 1].t);
+    return x(absolute - start);
+  };
+  const validLevel = (tradeId: string, level: "takeProfitPrice" | "stopLossPrice", price: number) => {
+    const trade = tradeLevels.find((t) => t.id === tradeId);
+    if (!trade?.editable || !Number.isFinite(price)) return false;
+    return trade.direction === "rise" ? (level === "takeProfitPrice" ? price > trade.entry : price < trade.entry) :
+      (level === "takeProfitPrice" ? price < trade.entry : price > trade.entry);
+  };
+  const requestLevel = (tradeId: string, level: "takeProfitPrice" | "stopLossPrice", value: number) => {
+    const price = Number(value.toFixed(precision));
+    if (!validLevel(tradeId, level, price)) { setLevelMessage("This level must be on the correct side of the entry."); return; }
+    setLevelMessage("");
+    if (skipConfirm) onSetTradeLevel?.(tradeId, level, price);
+    else setConfirmation({ tradeId, level, price, valid: true });
+  };
+
   const priceAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return null;
@@ -185,6 +264,12 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
   // Drag the selected trade's levels; chart gestures elsewhere still pan.
   const onPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     const target = event.target as Element;
+    const pointer = svgPoint(event);
+    if (pointer && pointer.x > PLOT_W) {
+      drag.current = { kind: "scale", startY: event.clientY, factor: scaleFactor };
+      (event.target as Element).setPointerCapture?.(event.pointerId);
+      return;
+    }
     const entryId = target.closest("[data-trade-entry]")?.getAttribute("data-trade-entry");
     if (entryId) {
       onSelectTrade?.(entryId);
@@ -210,7 +295,7 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         point.y = event.clientY;
         if (point.matrixTransform(matrix.inverse()).x <= PLOT_W) {
         const price = priceAtPointer(event);
-        if (price !== null) onSetTradeLevel?.(selectedTradeId, levelMode, price);
+        if (price !== null) requestLevel(selectedTradeId, levelMode, price);
         onSetLevelMode?.(null);
         event.preventDefault();
         return;
@@ -221,10 +306,20 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
     target.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const point = svgPoint(event);
+    setCrosshair(point && point.x >= 0 && point.x <= PLOT_W && point.y >= 0 && point.y <= HEIGHT - TIME_H ? { x: point.x, y: point.y } : null);
     if (!drag.current) return;
+    if (drag.current.kind === "scale") {
+      setScaleFactor(Math.max(0.15, Math.min(8, drag.current.factor * Math.exp((event.clientY - drag.current.startY) / 180))));
+      return;
+    }
     if (drag.current.kind === "level") {
-      const price = priceAtPointer(event);
-      if (price !== null) onSetTradeLevel?.(drag.current.tradeId, drag.current.level, price);
+      const value = priceAtPointer(event);
+      if (value !== null) {
+        const price = Number(value.toFixed(precision));
+        drag.current.price = price;
+        setLevelPreview({ tradeId: drag.current.tradeId, level: drag.current.level, price, valid: validLevel(drag.current.tradeId, drag.current.level, price) });
+      }
       return;
     }
     const svg = svgRef.current;
@@ -235,7 +330,11 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
     if (v !== visible) setVisible(v);
     setOffset(o);
   };
-  const onPointerUp = () => { drag.current = null; };
+  const onPointerUp = () => {
+    const active = drag.current;
+    if (active?.kind === "level" && active.price !== undefined) requestLevel(active.tradeId, active.level, active.price);
+    drag.current = null; setLevelPreview(null);
+  };
 
   return (
     <div className="candle-chart zoomable">
@@ -243,9 +342,29 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         <button type="button" title="Zoom in" onClick={() => zoomBy(1 / 1.3)}>+</button>
         <button type="button" title="Zoom out" onClick={() => zoomBy(1.3)}>−</button>
         <button type="button" title="Back to the newest candle" onClick={snapToLatest} disabled={atLatest}>⟳</button>
+        <button type="button" title="Auto-fit price scale" onClick={() => setScaleFactor(1)}>Fit</button>
         <span className="chart-zoominfo">{view.length} candles{!atLatest ? " · scrolled back" : ""} · scroll = zoom · drag = pan</span>
         {selectedTradeId && tradeLevels.find((trade) => trade.id === selectedTradeId)?.editable && <span className="chart-level-tools"><button type="button" className={levelMode === "takeProfitPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "takeProfitPrice" ? null : "takeProfitPrice")}>Place TP</button><button type="button" className={levelMode === "stopLossPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "stopLossPrice" ? null : "stopLossPrice")}>Place SL</button><small>{levelMode ? "Click chart to place line" : "Drag a TP/SL line to adjust"}</small></span>}
       </div>
+      {onDrawingsChange && <div className="drawing-toolbar">
+        {(["select", "hline", "trend", "rect"] as DrawingTool[]).map((t) => <button key={t} type="button" className={tool === t ? "active" : ""} onClick={() => setTool(t)}>{({ select: "Select", hline: "Horizontal", trend: "Trend", rect: "Rectangle" })[t]}</button>)}
+        <button type="button" onClick={undo} disabled={!undoStack.length}>Undo</button>
+        <button type="button" onClick={redo} disabled={!redoStack.length}>Redo</button>
+        <details><summary>Objects ({drawings.length})</summary>{drawings.map((d, i) => <button key={d.id} type="button" onClick={() => { setSelectedDrawing(d.id); setTool("select"); }}>{i + 1}. {d.type}{d.hidden ? " (hidden)" : ""}</button>)}</details>
+        {drawings.some((d) => d.id === selectedDrawing) && <>
+          <input aria-label="Drawing colour" type="color" value={drawings.find((d) => d.id === selectedDrawing)?.color ?? "#6cb6ff"} onChange={(e) => editDrawing({ color: e.target.value })} />
+          <button type="button" onClick={() => editDrawing({ locked: !drawings.find((d) => d.id === selectedDrawing)?.locked })}>Lock</button>
+          <button type="button" onClick={() => editDrawing({ hidden: !drawings.find((d) => d.id === selectedDrawing)?.hidden })}>Show / hide</button>
+          <button type="button" onClick={() => { changeDrawings(drawings.filter((d) => d.id !== selectedDrawing)); setSelectedDrawing(null); }}>Delete</button>
+        </>}
+      </div>}
+      <label className="chart-confirm-setting"><input type="checkbox" checked={skipConfirm} onChange={(e) => setSkipConfirm(e.target.checked)} /> Skip level confirmation</label>
+      {confirmation && <div className="chart-level-confirm" role="status">
+        Move {confirmation.level === "takeProfitPrice" ? "TP" : "SL"} to {confirmation.price.toFixed(precision)}?
+        <button type="button" onClick={() => { onSetTradeLevel?.(confirmation.tradeId, confirmation.level, confirmation.price); setConfirmation(null); }}>Confirm</button>
+        <button type="button" onClick={() => setConfirmation(null)}>Cancel</button>
+      </div>}
+      {levelMessage && <div role="status">{levelMessage}</div>}
       {analysis && (
         <div className={`analysis-banner plan-${analysis.plan}`}>
           <div className="analysis-head">
@@ -265,7 +384,9 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={onPointerUp}
+        onPointerLeave={() => { setCrosshair(null); if (drag.current) onPointerUp(); }}
+        onPointerCancel={() => { drag.current = null; setLevelPreview(null); setCrosshair(null); }}
+        onDoubleClick={(event) => { const p = svgPoint(event); if (p && p.x > PLOT_W) setScaleFactor(1); }}
       >
         <defs><clipPath id="plot-clip"><rect x="0" y="0" width={PLOT_W} height={HEIGHT - TIME_H} /></clipPath></defs>
         <rect x="0" y="0" width={PLOT_W} height={HEIGHT - TIME_H} fill="#070b08" />
@@ -344,6 +465,9 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
           </g>
         )}
 
+        {onDrawingsChange && <ChartDrawingLayer drawings={drawings} tool={tool} selected={selectedDrawing}
+          setSelected={setSelectedDrawing} setTool={setTool} onChange={changeDrawings}
+          pointAt={drawingPoint} xForTime={xForTime} yForPrice={y} plotWidth={PLOT_W} plotHeight={HEIGHT - TIME_H} timeframe={bucketSeconds} />}
         {tradeLevels.flatMap((trade) => {
           const levels = [
             { kind: "entry" as const, name: `${trade.direction === "rise" ? "BUY" : "SELL"} · ${trade.source}${trade.pnlLabel ? ` ${trade.pnlLabel}` : ""}`, value: trade.entry, color: trade.direction === "rise" ? "#56a8ff" : "#ff9a69", dash: "6 3", id: `${trade.id}-entry` },
@@ -351,7 +475,8 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
             ...(trade.stopLossPrice === undefined ? [] : [{ kind: "stopLossPrice" as const, name: `SL · ${trade.source}`, value: trade.stopLossPrice, color: "#ef5350", dash: "5 4", id: `${trade.id}-sl` }]),
           ];
           return levels.map((level) => (
-          <g key={level.id} data-trade-entry={level.kind === "entry" ? trade.id : undefined} data-trade-level={level.kind !== "entry" && trade.editable ? trade.id : undefined} data-level-kind={level.kind !== "entry" ? level.kind : undefined} style={{ cursor: level.kind === "entry" || trade.editable ? "pointer" : undefined }}>
+          <g key={level.id} data-trade-entry={level.kind === "entry" ? trade.id : undefined} data-trade-level={level.kind !== "entry" && trade.editable ? trade.id : undefined} data-level-kind={level.kind !== "entry" ? level.kind : undefined} style={{ cursor: level.kind === "entry" ? "pointer" : trade.editable ? "ns-resize" : undefined }}>
+            <line x1="0" x2={PLOT_W} y1={y(level.value)} y2={y(level.value)} stroke="transparent" strokeWidth="14" />
             <line x1="0" x2={PLOT_W} y1={y(level.value)} y2={y(level.value)} stroke={level.color} strokeWidth={trade.selected ? 2.3 : 1.5} strokeDasharray={level.dash} opacity=".95" />
             <rect x="4" y={y(level.value) - 10} width={Math.min(PLOT_W - 8, level.name.length * 6.4 + 8)} height="15" rx="2" fill="#07100b" opacity=".94" />
             <text x="8" y={y(level.value) + 1.5} fill={level.color} fontSize="10" fontWeight="700" fontFamily="var(--mono)">{level.name} {fmt(level.value)}</text>
@@ -360,6 +485,10 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
           </g>
         ));})}
 
+        {levelPreview && <g pointerEvents="none">
+          <line x1="0" x2={PLOT_W} y1={y(levelPreview.price)} y2={y(levelPreview.price)} stroke={levelPreview.valid ? "#b7f36b" : "#888"} strokeWidth="2" strokeDasharray="5 3" />
+          <text x="10" y={y(levelPreview.price) - 5} fill={levelPreview.valid ? "#b7f36b" : "#aaa"} fontSize="12">{levelPreview.price.toFixed(precision)} {levelPreview.valid ? "" : "· Invalid level"}</text>
+        </g>}
         {atLatest && (
           <>
             <line x1="0" x2={PLOT_W} y1={y(lastPrice)} y2={y(lastPrice)} stroke={up ? UP : DOWN} strokeWidth="1" strokeDasharray="4 3" />
@@ -368,6 +497,15 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
           </>
         )}
 
+        {crosshair && !levelPreview && <g pointerEvents="none">
+          <line x1={crosshair.x} x2={crosshair.x} y1="0" y2={HEIGHT - TIME_H} stroke="#89988d" strokeDasharray="4 3" />
+          <line x1="0" x2={PLOT_W} y1={crosshair.y} y2={crosshair.y} stroke="#89988d" strokeDasharray="4 3" />
+          <rect x={PLOT_W + 1} y={crosshair.y - 9} width={PRICE_W - 2} height="18" fill="#35473c" />
+          <text x={PLOT_W + 5} y={crosshair.y + 4} fill="#fff" fontSize="11">{(min + ((HEIGHT - TIME_H - 6 - crosshair.y) / (HEIGHT - TIME_H - 12)) * range).toFixed(precision)}</text>
+          <text x={Math.max(45, Math.min(PLOT_W - 45, crosshair.x))} y={HEIGHT - 6} textAnchor="middle" fill="#d6e2d8" fontSize="11">
+            {formatCandleTime(view[Math.max(0, Math.min(view.length - 1, Math.round((crosshair.x - 8 - slot / 2) / slot)))].t, bucketSeconds)}
+          </text>
+        </g>}
         <text x="8" y="14" fill={SCALE_TEXT} fontSize="10.5" fontFamily="var(--mono)">
           {`O ${fmt(lastVisible.open)}  H ${fmt(lastVisible.high)}  L ${fmt(lastVisible.low)}  C ${fmt(lastVisible.close)}`}
         </text>
