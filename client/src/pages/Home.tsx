@@ -26,6 +26,7 @@ import { SignalPill } from "@/components/market/SignalPill";
 import { StatusBadge } from "@/components/market/StatusBadge";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useBots } from "@/hooks/useBots";
+import { useZoneHistory } from "@/hooks/useZoneHistory";
 import { useDerivFeed } from "@/hooks/useDerivFeed";
 import { useMarketScanner } from "@/hooks/useMarketScanner";
 import { usePaperTrader } from "@/hooks/usePaperTrader";
@@ -85,6 +86,7 @@ export default function Home() {
   const [autoRun, setAutoRun] = useState(false);
   const [candleTf, setCandleTf] = useState<TimeframeSeconds>(() => typeof savedView().candleTf === "number" ? savedView().candleTf as TimeframeSeconds : 60);
   const [showSma, setShowSma] = useState(true);
+  const [showAnalysis, setShowAnalysis] = useState(true);
   const [balanceInput, setBalanceInput] = useState("");
   const [riskPercent, setRiskPercent] = useState(1);
   const [takeProfitPrice, setTakeProfitPrice] = useState("");
@@ -115,6 +117,7 @@ export default function Home() {
     symbol,
     TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history ? candleTf : undefined,
   );
+  const zoneFeed = useZoneHistory(symbol);
   const scanner = useMarketScanner(SCANNER_SYMBOLS);
   const bots = useBots(scanner.ticksBySymbol);
   const accountSelectionPending = Boolean(bots.requestedAccountId && bots.requestedAccountId !== "paper" && !bots.selectedAccount && bots.derivStatusLoading);
@@ -422,6 +425,7 @@ export default function Home() {
                 {TIMEFRAMES.map((tf) => <option key={tf.seconds} value={tf.seconds}>{tf.label}</option>)}
               </select>
               <button type="button" className={`chart-toggle ${showSma ? "on" : ""}`} onClick={() => setShowSma((current) => !current)}>SMA</button>
+              <button type="button" className={`chart-toggle ${showAnalysis ? "on" : ""}`} title="Auto zones, HH/HL labels and key level" onClick={() => setShowAnalysis((current) => !current)}>ZONES</button>
               <span className="live-chip"><span className={`live-chip-dot ${status === "live" ? "" : "dot-idle"}`} />{status === "live" ? "STREAMING" : status === "connecting" ? "CONNECTING" : "WAITING"}</span>
             </div>
           </div>
@@ -431,6 +435,8 @@ export default function Home() {
             bucketSeconds={candleTf}
             showSma={showSma}
             history={history}
+            zoneHistory={zoneFeed.candles}
+            showAnalysis={showAnalysis}
             loadingHistory={status === "live" && history.length === 0 && TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history === true}
             tradeLevels={chartTradeLevels}
             selectedTradeId={selectedTradeId}

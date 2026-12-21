@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Tick } from "@/lib/indicators";
+import { analyze, nearestZones } from "@/lib/analysis";
+import type { HistoryCandle } from "@/lib/derivFeed";
 import { buildCandles, formatCandleTime, mergeHistory, smaOverCandles, type Candle, type TimeframeSeconds } from "@/lib/candles";
 
 const UP = "#26a69a";
@@ -25,6 +27,10 @@ type Props = {
   /** Historical candles loaded from the feed (for M1…H1 views). */
   history?: { epoch: number; open: number; high: number; low: number; close: number }[];
   loadingHistory?: boolean;
+  /** Higher-timeframe (H4) candles used to draw support/resistance zones. */
+  zoneHistory?: HistoryCandle[];
+  /** Draw automatic zones, HH/HL labels, zigzag and the key level. */
+  showAnalysis?: boolean;
   tradeLevels?: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string; editable?: boolean; selected?: boolean }[];
   selectedTradeId?: string | null;
   levelMode?: "takeProfitPrice" | "stopLossPrice" | null;
@@ -39,9 +45,15 @@ type Props = {
  * - click-drag pans back through history
  * - +/- buttons zoom, ⟳ snaps back to the newest candle
  */
-export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, tradeLevels = [], selectedTradeId = null, levelMode = null, onSelectTrade, onSetTradeLevel, onSetLevelMode }: Props) {
+export function CandleChart({ ticks, precision, bucketSeconds, showSma, history = [], loadingHistory = false, zoneHistory = [], showAnalysis = false, tradeLevels = [], selectedTradeId = null, levelMode = null, onSelectTrade, onSetTradeLevel, onSetLevelMode }: Props) {
   const live = useMemo(() => buildCandles(ticks, bucketSeconds), [ticks, bucketSeconds]);
   const all = useMemo(() => mergeHistory(history, live), [history, live]);
+  // Zones come from H4 (when viewing a lower timeframe); structure comes from the viewed chart.
+  const zoneCandles = useMemo(
+    () => (bucketSeconds >= 14400 || zoneHistory.length === 0 ? undefined : zoneHistory.map((c) => ({ t: c.epoch, open: c.open, high: c.high, low: c.low, close: c.close }))),
+    [zoneHistory, bucketSeconds],
+  );
+  const analysis = useMemo(() => (showAnalysis ? analyze(all, zoneCandles, precision) : null), [showAnalysis, all, zoneCandles, precision]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [visible, setVisible] = useState(DEFAULT_VISIBLE);
   const [offset, setOffset] = useState(0); // candles hidden from the right edge (0 = newest visible)
@@ -148,6 +160,15 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
 
   const fmt = (v: number) => v.toFixed(precision);
 
+  // Analysis overlay helpers (only what is inside the visible window is drawn).
+  const nearest = analysis ? nearestZones(analysis.zones, analysis.lastClose ?? lastPrice) : { resistance: null, support: null };
+  const zonesInView = analysis
+    ? analysis.zones.filter((z) => z.top >= min && z.bottom <= max && (z === nearest.resistance || z === nearest.support || z.touches >= 2))
+    : [];
+  const swingsInView = analysis ? analysis.swings.filter((s) => s.index >= start && s.index < end) : [];
+  const swingColor = (label: string) => (label === "HH" || label === "HL" ? "#6cb6ff" : label === "LH" || label === "LL" ? "#ffa05c" : SCALE_TEXT);
+  const keyLevel = analysis?.keyLevel && analysis.keyLevel.price >= min && analysis.keyLevel.price <= max ? analysis.keyLevel : null;
+
   const priceAtPointer = (event: React.PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return null;
@@ -225,6 +246,16 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         <span className="chart-zoominfo">{view.length} candles{!atLatest ? " · scrolled back" : ""} · scroll = zoom · drag = pan</span>
         {selectedTradeId && tradeLevels.find((trade) => trade.id === selectedTradeId)?.editable && <span className="chart-level-tools"><button type="button" className={levelMode === "takeProfitPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "takeProfitPrice" ? null : "takeProfitPrice")}>Place TP</button><button type="button" className={levelMode === "stopLossPrice" ? "active" : ""} onClick={() => onSetLevelMode?.(levelMode === "stopLossPrice" ? null : "stopLossPrice")}>Place SL</button><small>{levelMode ? "Click chart to place line" : "Drag a TP/SL line to adjust"}</small></span>}
       </div>
+      {analysis && (
+        <div className={`analysis-banner plan-${analysis.plan}`}>
+          <div className="analysis-head">
+            <strong>{analysis.headline}</strong>
+            <span className={`trend-chip trend-${analysis.trend}`}>{analysis.trend === "up" ? "Uptrend: HH + HL" : analysis.trend === "down" ? "Downtrend: LH + LL" : "Range / unclear"}</span>
+          </div>
+          <p>{analysis.detail}</p>
+          <small>Zones from {zoneCandles ? "H4" : "this timeframe"} · swings from this chart · education only, not financial advice</small>
+        </div>
+      )}
       <svg
         ref={svgRef}
         viewBox={`0 0 ${PLOT_W + PRICE_W} ${HEIGHT}`}
@@ -236,7 +267,24 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
         onPointerUp={onPointerUp}
         onPointerLeave={onPointerUp}
       >
+        <defs><clipPath id="plot-clip"><rect x="0" y="0" width={PLOT_W} height={HEIGHT - TIME_H} /></clipPath></defs>
         <rect x="0" y="0" width={PLOT_W} height={HEIGHT - TIME_H} fill="#070b08" />
+        {analysis && (
+          <g clipPath="url(#plot-clip)">
+            {zonesInView.map((zone, i) => {
+              const res = zone.kind === "resistance";
+              const strong = zone === nearest.resistance || zone === nearest.support;
+              const top = y(zone.top);
+              const bottom = y(zone.bottom);
+              return (
+                <g key={`z${i}`} opacity={strong ? 1 : 0.4}>
+                  <rect x="0" y={top} width={PLOT_W} height={Math.max(2, bottom - top)} fill={res ? "rgba(239,83,80,.16)" : "rgba(38,166,154,.16)"} stroke={res ? "#ef5350" : "#26a69a"} strokeWidth="1" />
+                  {strong && <text x={PLOT_W - 8} y={top + 12} textAnchor="end" fill={res ? "#ff8a87" : "#5fd0c4"} fontSize="10" fontWeight="700" fontFamily="var(--mono)">{`${res ? "RESISTANCE" : "SUPPORT"} ${fmt(zone.bottom)} to ${fmt(zone.top)} · ${zone.touches}x`}</text>}
+                </g>
+              );
+            })}
+          </g>
+        )}
         {gridPrices.map((price, i) => (
           <g key={`h${i}`}>
             <line x1="0" x2={PLOT_W} y1={y(price)} y2={y(price)} stroke={GRID} strokeWidth="1" strokeDasharray="1 3" />
@@ -271,6 +319,29 @@ export function CandleChart({ ticks, precision, bucketSeconds, showSma, history 
             <path d={smaPath(fastLine)} fill="none" stroke="#b7f36b" strokeWidth="1.3" opacity="0.9" />
             <path d={smaPath(slowLine)} fill="none" stroke="#76d9c2" strokeWidth="1.3" opacity="0.9" />
           </>
+        )}
+
+        {analysis && (
+          <g clipPath="url(#plot-clip)">
+            {swingsInView.length > 1 && (
+              <polyline points={swingsInView.map((s) => `${x(s.index - start).toFixed(1)},${y(s.price).toFixed(1)}`).join(" ")} fill="none" stroke="#378ADD" strokeWidth="1.2" opacity=".75" />
+            )}
+            {swingsInView.map((s) => (
+              <text key={`s${s.index}${s.kind}`} x={x(s.index - start)} y={s.kind === "high" ? y(s.price) - 7 : y(s.price) + 15} textAnchor="middle" fill={swingColor(s.label)} fontSize="10" fontWeight="700" fontFamily="var(--mono)">{s.label}</text>
+            ))}
+            {keyLevel && (
+              <g>
+                <line x1={keyLevel.index >= start ? x(keyLevel.index - start) : 0} x2={PLOT_W} y1={y(keyLevel.price)} y2={y(keyLevel.price)} stroke="#6cb6ff" strokeWidth="1.2" strokeDasharray="6 4" />
+                <text x={PLOT_W - 8} y={y(keyLevel.price) - 4} textAnchor="end" fill="#6cb6ff" fontSize="10" fontWeight="700" fontFamily="var(--mono)">{`last ${keyLevel.label} ${fmt(keyLevel.price)}`}</text>
+              </g>
+            )}
+            {nearest.resistance && nearest.resistance.bottom > max && (
+              <text x={PLOT_W - 8} y="26" textAnchor="end" fill="#ff8a87" fontSize="10" fontFamily="var(--mono)">{`▲ resistance ${fmt(nearest.resistance.bottom)} to ${fmt(nearest.resistance.top)} above`}</text>
+            )}
+            {nearest.support && nearest.support.top < min && (
+              <text x={PLOT_W - 8} y={HEIGHT - TIME_H - 8} textAnchor="end" fill="#5fd0c4" fontSize="10" fontFamily="var(--mono)">{`▼ support ${fmt(nearest.support.bottom)} to ${fmt(nearest.support.top)} below`}</text>
+            )}
+          </g>
         )}
 
         {tradeLevels.flatMap((trade) => {

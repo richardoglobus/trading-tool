@@ -23,6 +23,8 @@ export const TIMEFRAMES = [
   { seconds: 900, label: "M15", history: true },
   { seconds: 1800, label: "M30", history: true },
   { seconds: 3600, label: "H1", history: true },
+  { seconds: 14400, label: "H4", history: true },
+  { seconds: 86400, label: "D1", history: true },
 ] as const;
 
 export type TimeframeSeconds = (typeof TIMEFRAMES)[number]["seconds"];
@@ -80,6 +82,7 @@ export function mergeHistory(
 
 export function formatCandleTime(epoch: number, bucketSeconds: number): string {
   const date = new Date(epoch * 1000);
+  if (bucketSeconds >= 86400) return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   if (bucketSeconds < 60) return `${hh}:${mm}:${String(date.getSeconds()).padStart(2, "0")}`;

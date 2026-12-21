@@ -192,3 +192,91 @@ export function openDerivFeed(
     },
   };
 }
+
+/**
+ * One-shot request for historical candles (no live subscription). Used to
+ * build support/resistance zones from a higher timeframe (e.g. H4) while the
+ * chart itself shows a lower one (e.g. M15). Tries each public endpoint in turn.
+ */
+export function fetchDerivCandles(symbol: string, granularity: number, count = 500, signal?: AbortSignal): Promise<HistoryCandle[]> {
+  return new Promise((resolve, reject) => {
+    let endpointIndex = 0;
+    let finished = false;
+    let socket: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const onAbort = () => finish(new Error("aborted"));
+    const finish = (error: Error | null, candles: HistoryCandle[] = []) => {
+      if (finished) return;
+      finished = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (socket) {
+        socket.onclose = null;
+        socket.onmessage = null;
+        try { socket.close(); } catch { /* already closed */ }
+      }
+      if (error) reject(error);
+      else resolve(candles);
+    };
+
+    const tryNext = () => {
+      if (finished) return;
+      if (timer) clearTimeout(timer);
+      if (socket) {
+        socket.onclose = null;
+        socket.onmessage = null;
+        try { socket.close(); } catch { /* already closed */ }
+        socket = null;
+      }
+      if (endpointIndex >= FEED_ENDPOINTS.length) {
+        finish(new Error("Could not load higher-timeframe candles."));
+        return;
+      }
+      let current: WebSocket;
+      try {
+        current = new WebSocket(FEED_ENDPOINTS[endpointIndex++]);
+      } catch {
+        tryNext();
+        return;
+      }
+      socket = current;
+      timer = setTimeout(tryNext, 12000);
+      current.onopen = () => {
+        current.send(JSON.stringify({
+          ticks_history: symbol, adjust_start_time: 1, count,
+          end: "latest", style: "candles", granularity, req_id: 900,
+        }));
+      };
+      current.onmessage = (event) => {
+        if (socket !== current || finished) return;
+        try {
+          const data = JSON.parse(String(event.data));
+          if (data?.error) { tryNext(); return; }
+          if (data?.msg_type !== "candles" || !Array.isArray(data.candles)) return;
+          const out: HistoryCandle[] = [];
+          for (const candle of data.candles) {
+            const epoch = Number(candle.epoch);
+            const open = Number(candle.open);
+            const close = Number(candle.close);
+            const high = Number(candle.high);
+            const low = Number(candle.low);
+            if (!Number.isFinite(epoch) || !Number.isFinite(open) || !Number.isFinite(close)) continue;
+            out.push({
+              epoch, open, close,
+              high: Number.isFinite(high) ? high : Math.max(open, close),
+              low: Number.isFinite(low) ? low : Math.min(open, close),
+            });
+          }
+          finish(null, out);
+        } catch { /* ignore malformed frame */ }
+      };
+      current.onclose = () => { if (socket === current) tryNext(); };
+      current.onerror = () => { if (socket === current) tryNext(); };
+    };
+
+    if (signal?.aborted) { finish(new Error("aborted")); return; }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    tryNext();
+  });
+}

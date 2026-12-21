@@ -585,3 +585,17 @@ h1 span { color: #9baa9e; }
 .mode-account-body strong { color: var(--cyan); }
 .account-picker { display: flex; align-items: center; gap: 8px; font: 10px var(--mono); letter-spacing: 1px; color: var(--muted); }
 .account-picker select { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--cyan); font: 11px var(--mono); padding: 5px 9px; max-width: 340px; }
+
+/* Auto-analysis banner above the candle chart */
+.analysis-banner { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; background: var(--panel-soft); padding: 8px 12px; margin-bottom: 8px; }
+.analysis-banner.plan-wait { border-left-color: #f2c94c; }
+.analysis-banner.plan-at-resistance { border-left-color: #ef5350; }
+.analysis-banner.plan-at-support { border-left-color: #26a69a; }
+.analysis-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.analysis-head strong { font: 700 13px var(--mono); }
+.analysis-banner p { margin: 4px 0 2px; font-size: 12.5px; line-height: 1.45; }
+.analysis-banner small { color: var(--muted); font-size: 10.5px; }
+.trend-chip { font: 700 10px var(--mono); letter-spacing: .5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.trend-chip.trend-up { color: #5fd0c4; border-color: rgba(38,166,154,.55); }
+.trend-chip.trend-down { color: #ff8a87; border-color: rgba(239,83,80,.55); }
+.trend-chip.trend-range { color: #f2c94c; border-color: rgba(242,201,76,.5); }

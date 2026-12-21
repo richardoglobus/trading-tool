@@ -375,6 +375,7 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
           ? takeProfit ? price > trade.entry : price < trade.entry
           : takeProfit ? price < trade.entry : price > trade.entry;
         if (!Number.isFinite(price) || !valid) return trade;
+      }
       const next = { ...trade };
       if (price === null) delete next[level];
       else next[level] = price;
