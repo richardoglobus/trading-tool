@@ -279,7 +279,8 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
       }).then((order) => {
         void utils.deriv.status.invalidate();
         const latest = stateRef.current;
-        if (latest.pending?.id === pending.id) latest.pending = { ...latest.pending, contractId: order.contractId, placing: false };
+        const currentPending = latest.pending;
+        if (currentPending && currentPending.id === pending.id) latest.pending = { ...currentPending, contractId: order.contractId, placing: false };
         else latest.additionalPending = (latest.additionalPending ?? []).map((trade) => trade.id === pending.id ? { ...trade, contractId: order.contractId, placing: false } : trade);
         latest.lastResult = `Deriv contract #${order.contractId} opened on the selected account.`;
         stateRef.current = latest;
@@ -367,6 +368,7 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
     }
   }, [ticks, state.pending, state.additionalPending, config.symbol, sellOrder.mutateAsync, utils]);
 
+  /** Returns true when the trade belongs to this manual run and was updated. */
   const setTradeLevel = useCallback((tradeId: string, level: "takeProfitPrice" | "stopLossPrice", price: number | null) => {
     const update = (trade: NonNullable<EngineState["pending"]>) => {
       if (price !== null) {
@@ -382,17 +384,22 @@ export function usePaperTrader(ticks: Tick[], config: ManualTradeConfig) {
       return next;
     };
     const current = stateRef.current;
+    let found = false;
     if (current.pending && (current.pending.id === tradeId || (!current.pending.id && `legacy-${current.pending.contractId ?? current.pending.entry}` === tradeId))) {
       if (current.pending?.contractId) closingContracts.current.delete(current.pending.contractId);
       current.pending = update(current.pending!);
+      found = true;
     } else current.additionalPending = (current.additionalPending ?? []).map((trade) => {
       const positionId = trade.id ?? `legacy-${trade.contractId ?? trade.entry}`;
       if (positionId !== tradeId) return trade;
+      found = true;
       if (trade.contractId) closingContracts.current.delete(trade.contractId);
       return update(trade);
     });
+    if (!found) return false;
     stateRef.current = { ...current };
     setState({ ...current });
+    return true;
   }, []);
 
   return { state, stats: engineStats(state), start, stop, reset, openManual, restore, setTradeLevel };

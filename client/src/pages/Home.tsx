@@ -21,6 +21,7 @@ import { MarketScanner, type Market } from "@/components/MarketScanner";
 import { PositionsPanel } from "@/components/PositionsPanel";
 import { TradeDock, type DockHistory, type DockPosition } from "@/components/TradeDock";
 import { CandleChart } from "@/components/market/CandleChart";
+import type { ChartDrawing } from "@/components/market/ChartDrawings";
 import { DigitBars } from "@/components/market/DigitBars";
 import { SignalPill } from "@/components/market/SignalPill";
 import { StatusBadge } from "@/components/market/StatusBadge";
@@ -73,10 +74,22 @@ const RUN_BOUNDS = {
 
 const FAVORITES_KEY = "tickwise.favorites.v1";
 const VIEW_KEY = "tickwise.view.v1";
+const DRAWINGS_KEY = "tickwise.drawings.v1";
 
 function savedView() {
   try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, unknown>; }
   catch { return {}; }
+}
+
+/** Drawings are saved per symbol so each market gets its own set. */
+function savedDrawings(): Record<string, ChartDrawing[]> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DRAWINGS_KEY) ?? "{}") as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, ChartDrawing[]] => Array.isArray(entry[1])));
+  } catch {
+    return {};
+  }
 }
 
 export default function Home() {
@@ -93,6 +106,7 @@ export default function Home() {
   const [stopLossPrice, setStopLossPrice] = useState("");
   const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [chartLevelMode, setChartLevelMode] = useState<"takeProfitPrice" | "stopLossPrice" | null>(null);
+  const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>(savedDrawings);
   const [showLiveConfirm, setShowLiveConfirm] = useState(false);
   const [liveConfirmText, setLiveConfirmText] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() => {
@@ -217,6 +231,13 @@ export default function Home() {
     if (saved.runConfig && typeof saved.runConfig === "object") setRunConfig((current) => ({ ...current, ...(saved.runConfig as Partial<typeof current>) }));
     if (typeof saved.takeProfitPrice === "string") setTakeProfitPrice(saved.takeProfitPrice);
     if (typeof saved.stopLossPrice === "string") setStopLossPrice(saved.stopLossPrice);
+    if (saved.drawings && typeof saved.drawings === "object" && !Array.isArray(saved.drawings)) {
+      const next: Record<string, ChartDrawing[]> = {};
+      for (const [key, value] of Object.entries(saved.drawings as Record<string, unknown>)) {
+        if (Array.isArray(value)) next[key] = value as ChartDrawing[];
+      }
+      setDrawingsBySymbol(next);
+    }
     if (saved.paperState && typeof saved.paperState === "object") paper.restore(saved.paperState as typeof paper.state);
     if (Array.isArray(saved.bots) && saved.botStates && typeof saved.botStates === "object") {
       bots.restoreWorkspace(saved.bots as typeof bots.bots, saved.botStates as typeof bots.states);
@@ -231,6 +252,7 @@ export default function Home() {
     runConfig,
     takeProfitPrice,
     stopLossPrice,
+    drawings: drawingsBySymbol,
     paperState: { ...paper.state, running: false, pending: null, additionalPending: [] },
     bots: bots.bots,
     botStates: Object.fromEntries(Object.entries(bots.states).map(([id, state]) => [id, {
@@ -267,7 +289,7 @@ export default function Home() {
     ...paper.state.history.map((trade) => ({ ...trade, source: "MANUAL", symbol: MARKETS.find((market) => market.symbol === symbol)?.short ?? symbol })),
     ...bots.bots.flatMap((bot) => (bots.states[bot.id]?.history ?? []).map((trade) => ({ ...trade, source: bot.name, symbol: MARKETS.find((market) => market.symbol === bot.market)?.short ?? bot.market }))),
   ].sort((a, b) => b.epoch - a.epoch);
-  const chartTradeLevels: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string; editable?: boolean; selected?: boolean }[] = [];
+  const chartTradeLevels: { id: string; source: string; direction: "rise" | "fall"; entry: number; takeProfitPrice?: number; stopLossPrice?: number; pnlLabel?: string; editable?: boolean; selected?: boolean; stake?: number; payout?: number; resolution?: "simulated" | "live" }[] = [];
   const addChartTrade = (id: string, source: string, marketSymbol: string, state: typeof paper.state) => {
     if (marketSymbol !== symbol) return;
     for (const pending of getOpenTrades(state)) {
@@ -283,7 +305,13 @@ export default function Home() {
         source: `${source}${getOpenTrades(state).length > 1 ? ` #${getOpenTrades(state).indexOf(pending) + 1}` : ""}`,
         direction: pending.direction,
         entry: pending.entry,
-        ...(pending.origin === "manual" ? { takeProfitPrice: pending.takeProfitPrice, stopLossPrice: pending.stopLossPrice, editable: true } : {}),
+        // Every open trade can have its TP/SL dragged on the chart.
+        takeProfitPrice: pending.takeProfitPrice,
+        stopLossPrice: pending.stopLossPrice,
+        editable: true,
+        stake: pending.stake,
+        payout: pending.payout,
+        resolution: pending.resolution,
         selected: tradeId === selectedTradeId,
         pnlLabel: projected,
       });
@@ -309,6 +337,10 @@ export default function Home() {
   useEffect(() => {
     try { localStorage.setItem(VIEW_KEY, JSON.stringify({ symbol, windowSize, candleTf })); } catch {}
   }, [symbol, windowSize, candleTf]);
+
+  useEffect(() => {
+    try { localStorage.setItem(DRAWINGS_KEY, JSON.stringify(drawingsBySymbol)); } catch {}
+  }, [drawingsBySymbol]);
 
   const updateRunConfig = (field: keyof typeof RUN_BOUNDS, value: number) => {
     const [minimum, maximum] = RUN_BOUNDS[field];
@@ -442,8 +474,12 @@ export default function Home() {
             selectedTradeId={selectedTradeId}
             levelMode={chartLevelMode}
             onSelectTrade={(tradeId) => { setSelectedTradeId(tradeId); setChartLevelMode(null); }}
-            onSetTradeLevel={(tradeId, level, price) => paper.setTradeLevel(tradeId, level, price)}
+            onSetTradeLevel={(tradeId, level, price) => {
+              if (!paper.setTradeLevel(tradeId, level, price)) bots.setTradeLevel(tradeId, level, price);
+            }}
             onSetLevelMode={setChartLevelMode}
+            drawings={drawingsBySymbol[symbol] ?? []}
+            onDrawingsChange={(next) => setDrawingsBySymbol((current) => ({ ...current, [symbol]: next }))}
           />
           <div className="chart-footer"><span><Clock3 size={13} />Last update {formatTime(latest?.epoch)}</span><span>Public Deriv stream · {TIMEFRAMES.find((tf) => tf.seconds === candleTf)?.history ? "historical candles + live ticks" : "live ticks"}</span></div>
         </section>

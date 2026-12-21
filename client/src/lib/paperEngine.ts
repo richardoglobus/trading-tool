@@ -47,7 +47,6 @@ export type PendingTrade = {
   /** Optional demo price triggers. Live fixed-expiry contracts do not enforce these. */
   takeProfitPrice?: number;
   stopLossPrice?: number;
-  accountBalance?: number | null;
 };
 
 export type TradeMode = "demo" | "live";
@@ -85,6 +84,9 @@ export type TradeConfig = {
   strategy?: TradeStrategy;
   /** Optional starting bankroll. The engine refuses stakes above what is left. */
   bankroll?: number;
+  /** Selected Deriv account that owns live orders. */
+  accountId?: string;
+  accountIsDemo?: boolean;
   /** Selected Deriv account balance, used to reserve stake across open live trades. */
   accountBalance?: number | null;
   /** Hard cap for recovery stakes (server caps live trades at $50). */

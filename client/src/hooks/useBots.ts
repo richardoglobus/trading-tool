@@ -8,6 +8,7 @@ import {
   engineStats,
   stepEngine,
   type EngineState,
+  type PendingTrade,
   type TradeMode,
 } from "@/lib/paperEngine";
 
@@ -102,6 +103,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
   modeRef.current = mode;
   const processed = useRef<Record<string, number>>({});
   const placing = useRef<Set<string>>(new Set());
+  const closingContracts = useRef<Set<number>>(new Set());
 
   const derivStatus = trpc.deriv.status.useQuery(undefined, {
     retry: false,
@@ -109,6 +111,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
   });
 
   const placeOrder = trpc.deriv.placeRiseFall.useMutation();
+  const sellOrder = trpc.deriv.sellContract.useMutation();
   const utils = trpc.useUtils();
 
   const persist = useCallback(() => {
@@ -286,6 +289,53 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     }
   }, [ticksBySymbol, accountId, selectedAccount, executionMode, activeAccountId, liveBalance, commit, persist, placeOrder, utils]);
 
+  // A chart TP/SL on a live bot contract asks the server to close it at market.
+  // If Deriv rejects the early close, normal fixed-expiry settlement still runs.
+  useEffect(() => {
+    for (const bot of botsRef.current) {
+      const state = statesRef.current[bot.id];
+      const position = state?.pending;
+      if (!position || position.resolution !== "live" || !position.contractId) continue;
+      if (position.takeProfitPrice === undefined && position.stopLossPrice === undefined) continue;
+      const ticks = ticksBySymbol[position.symbol ?? bot.market];
+      const tick = ticks?.[ticks.length - 1];
+      if (!tick) continue;
+      const takeProfitHit = position.takeProfitPrice !== undefined
+        && (position.direction === "rise" ? tick.quote >= position.takeProfitPrice : tick.quote <= position.takeProfitPrice);
+      const stopLossHit = position.stopLossPrice !== undefined
+        && (position.direction === "rise" ? tick.quote <= position.stopLossPrice : tick.quote >= position.stopLossPrice);
+      const contractId = position.contractId;
+      if ((!takeProfitHit && !stopLossHit) || closingContracts.current.has(contractId)) continue;
+      closingContracts.current.add(contractId);
+      void sellOrder.mutateAsync({ contractId, accountId: position.accountId ?? activeAccountId }).then((result) => {
+        const latestState = statesRef.current[bot.id];
+        if (latestState?.pending?.contractId !== contractId) return;
+        if (result.profit === null) {
+          commit(bot.id, { ...latestState, lastResult: `${takeProfitHit ? "Take profit" : "Stop loss"} reached. Deriv closed the contract; waiting for its final result.` });
+          return;
+        }
+        void utils.deriv.status.invalidate();
+        commit(
+          bot.id,
+          applyOutcome(
+            latestState,
+            result.profit > 0 ? "win" : result.profit < 0 ? "loss" : "tie",
+            result.profit,
+            { stake: bot.stake, payout: bot.payout, duration: bot.duration, stopLoss: bot.stopLoss, maxTrades: bot.maxTrades },
+            tick.quote,
+            Math.floor(Date.now() / 1000),
+            `${takeProfitHit ? "Take profit" : "Stop loss"} closed contract:`,
+            latestState.pending,
+          ),
+        );
+      }).catch((error: unknown) => {
+        const latestState = statesRef.current[bot.id];
+        if (latestState?.pending?.contractId !== contractId) return;
+        commit(bot.id, { ...latestState, lastResult: `Deriv could not close at the chart level: ${error instanceof Error ? error.message : "contract not sellable"}. It will settle at expiry.` });
+      });
+    }
+  }, [ticksBySymbol, commit, sellOrder.mutateAsync, utils, activeAccountId]);
+
   // Poll the server for live-contract outcomes and book them into the engine.
   useEffect(() => {
     if (!derivStatus.data?.authorized) return;
@@ -401,6 +451,51 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     [persist],
   );
 
+  /** Update a TP/SL level on any open bot trade. Returns true when a bot owns the trade. */
+  const setTradeLevel = useCallback(
+    (tradeId: string, level: "takeProfitPrice" | "stopLossPrice", price: number | null) => {
+      const matches = (trade: PendingTrade | null | undefined) => Boolean(trade) && (
+        trade!.id === tradeId || (!trade!.id && `legacy-${trade!.contractId ?? trade!.entry}` === tradeId)
+      );
+      const update = (trade: PendingTrade) => {
+        if (price !== null) {
+          const takeProfit = level === "takeProfitPrice";
+          const valid = trade.direction === "rise"
+            ? takeProfit ? price > trade.entry : price < trade.entry
+            : takeProfit ? price < trade.entry : price > trade.entry;
+          if (!Number.isFinite(price) || !valid) return trade;
+        }
+        const next = { ...trade };
+        if (price === null) delete next[level];
+        else next[level] = price;
+        return next;
+      };
+      for (const bot of botsRef.current) {
+        const state = statesRef.current[bot.id];
+        if (!state) continue;
+        if (matches(state.pending)) {
+          if (state.pending?.contractId) closingContracts.current.delete(state.pending.contractId);
+          commit(bot.id, { ...state, pending: update(state.pending!) });
+          return true;
+        }
+        const extras = state.additionalPending ?? [];
+        if (extras.some(matches)) {
+          commit(bot.id, {
+            ...state,
+            additionalPending: extras.map((trade) => {
+              if (!matches(trade)) return trade;
+              if (trade.contractId) closingContracts.current.delete(trade.contractId);
+              return update(trade);
+            }),
+          });
+          return true;
+        }
+      }
+      return false;
+    },
+    [commit],
+  );
+
   const restoreWorkspace = useCallback((savedBots: BotConfig[], savedStates: Record<string, EngineState>) => {
     const safeStates = Object.fromEntries(Object.entries(savedStates).map(([id, state]) => [id, {
       ...state,
@@ -449,6 +544,7 @@ export function useBots(ticksBySymbol: Record<string, Tick[]>) {
     stopBot,
     resetBot,
     updateBot,
+    setTradeLevel,
     restoreWorkspace,
   };
 }
