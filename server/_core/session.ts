@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { Request } from "express";
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
-import { ENV } from "./env";
+import { ENV } from "./env.js";
 
 export type SessionPayload = {
   openId: string;

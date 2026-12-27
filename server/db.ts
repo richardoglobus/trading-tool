@@ -1,4 +1,4 @@
-import type { InsertUser, User } from "../drizzle/schema";
+import type { InsertUser, User } from "../drizzle/schema.js";
 
 const SUPABASE_USERS_TABLE = "tickwise_users";
 const SUPABASE_WORKSPACE_TABLE = "tickwise_workspace_state";

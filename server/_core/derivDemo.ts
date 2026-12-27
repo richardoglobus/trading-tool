@@ -1,4 +1,4 @@
-import { ENV } from "./env";
+import { ENV } from "./env.js";
 
 const API_BASE = "https://api.derivws.com";
 const DEMO_SYMBOL = "1HZ100V";
