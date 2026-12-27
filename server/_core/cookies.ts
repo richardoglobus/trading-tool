@@ -1,5 +1,5 @@
 import type { CookieOptions, Request } from "express";
-import { ENV } from "./env.js";
+import { ENV } from "./env";
 
 export function getSessionCookieOptions(_req: Request): CookieOptions {
   return {

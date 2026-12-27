@@ -12,8 +12,8 @@
  */
 
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import type { User } from "../../drizzle/schema.js";
-import { ENV } from "./env.js";
+import type { User } from "../../drizzle/schema";
+import { ENV } from "./env";
 
 function hashPassword(password: string, saltHex: string): Buffer {
   return scryptSync(password, Buffer.from(saltHex, "hex"), 64);
@@ -73,7 +73,7 @@ export async function sessionUserForAdmin(email: string): Promise<User> {
   };
 
   try {
-    const { upsertUser } = await import("../db.js");
+    const { upsertUser } = await import("../db");
     await upsertUser({ openId: user.openId, email: user.email, name: user.name, loginMethod: "password", role: "admin", lastSignedIn: now });
   } catch {
     // No database configured: sessions still work purely from the signed JWT.

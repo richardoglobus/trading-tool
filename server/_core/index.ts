@@ -2,12 +2,12 @@ import "dotenv/config";
 import express, { type Express } from "express";
 import { createServer, type Server } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-import { appRouter } from "../routers.js";
-import { createContext } from "./context.js";
-import { isAllowlistedAdminEmail } from "./admin.js";
-import { readSession } from "./session.js";
-import { serveStatic, setupVite } from "./vite.js";
-import { ENV } from "./env.js";
+import { appRouter } from "../routers";
+import { createContext } from "./context";
+import { isAllowlistedAdminEmail } from "./admin";
+import { readSession } from "./session";
+import { serveStatic, setupVite } from "./vite";
+import { ENV } from "./env";
 
 export function createApp(options: { serveFrontend?: boolean } = {}): { app: Express; server?: Server } {
   const serveFrontend = options.serveFrontend ?? true;

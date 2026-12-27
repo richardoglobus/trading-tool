@@ -1,5 +1,5 @@
-import type { User } from "../../drizzle/schema.js";
-import { ENV } from "./env.js";
+import type { User } from "../../drizzle/schema";
+import { ENV } from "./env";
 
 export function isAllowlistedAdminEmail(email: unknown): boolean {
   const configuredEmail = ENV.adminEmail.trim().toLowerCase();

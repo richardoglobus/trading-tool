@@ -1,9 +1,9 @@
 import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
-import type { TrpcContext } from "./context.js";
-import { isAdminAccount } from "./admin.js";
-import { ENV } from "./env.js";
+import type { TrpcContext } from "./context";
+import { isAdminAccount } from "./admin";
+import { ENV } from "./env";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
