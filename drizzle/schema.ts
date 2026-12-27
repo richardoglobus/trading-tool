@@ -1,35 +1,34 @@
-import { int, json, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
-
 /**
- * Core user table backing auth flow.
- * Extend this file with additional tables as your product grows.
- * Columns use camelCase to match both database fields and generated types.
+ * Database row types used by Tickwise.
+ *
+ * The production adapter is Supabase/PostgREST, so these types intentionally
+ * remain ORM-independent while preserving the existing server API shape.
  */
-export const users = mysqlTable("users", {
-  /**
-   * Surrogate primary key. Auto-incremented numeric value managed by the database.
-   * Use this for relations between tables.
-   */
-  id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
-  openId: varchar("openId", { length: 64 }).notNull().unique(),
-  name: text("name"),
-  email: varchar("email", { length: 320 }),
-  loginMethod: varchar("loginMethod", { length: 64 }),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
-});
+export type UserRole = "user" | "admin";
 
-/** Account-scoped dashboard state shared by the single-admin login. */
-export const workspaceState = mysqlTable("workspace_state", {
-  owner: varchar("owner", { length: 320 }).primaryKey(),
-  payload: json("payload").$type<Record<string, unknown>>().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+export interface User {
+  id: number;
+  openId: string;
+  name: string | null;
+  email: string | null;
+  loginMethod: string | null;
+  role: UserRole;
+  createdAt: Date;
+  updatedAt: Date;
+  lastSignedIn: Date;
+}
 
-export type User = typeof users.$inferSelect;
-export type InsertUser = typeof users.$inferInsert;
+export interface InsertUser {
+  openId: string;
+  name?: string | null;
+  email?: string | null;
+  loginMethod?: string | null;
+  role?: UserRole;
+  lastSignedIn?: Date;
+}
 
-// TODO: Add your tables here
+export interface WorkspaceState {
+  owner: string;
+  payload: Record<string, unknown>;
+  updatedAt: Date;
+}

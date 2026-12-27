@@ -1,104 +1,80 @@
-import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, workspaceState } from "../drizzle/schema";
-import { isAllowlistedAdminEmail } from "./_core/admin";
+import type { InsertUser, User } from "../drizzle/schema";
 
-let _db: ReturnType<typeof drizzle> | null = null;
+const SUPABASE_USERS_TABLE = "tickwise_users";
+const SUPABASE_WORKSPACE_TABLE = "tickwise_workspace_state";
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
-export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
-    try {
-      _db = drizzle(process.env.DATABASE_URL);
-    } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
-    }
+type SupabaseRow = Record<string, unknown>;
+
+function getSupabaseConfig() {
+  const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVER_KEY ?? process.env.SUPABASE_ANON_KEY;
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function supabaseRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const config = getSupabaseConfig();
+  if (!config) throw new Error("Supabase is not configured. Set SUPABASE_URL and a server-side Supabase key.");
+
+  const response = await fetch(`${config.url}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: config.key,
+      Authorization: `Bearer ${config.key}`,
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Supabase request failed (${response.status}): ${detail.slice(0, 500)}`);
   }
-  return _db;
+
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
-  if (!user.openId) {
-    throw new Error("User openId is required for upsert");
-  }
+  if (!user.openId) throw new Error("User openId is required for upsert");
 
-  const db = await getDb();
-  if (!db) {
-    throw new Error("Database is not available");
-  }
-
-  try {
-    const values: InsertUser = {
+  await supabaseRequest<SupabaseRow[]>(SUPABASE_USERS_TABLE, {
+    method: "POST",
+    headers: {
+      Prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: JSON.stringify({
       openId: user.openId,
-    };
-    const updateSet: Record<string, unknown> = {};
-
-    const textFields = ["name", "email", "loginMethod"] as const;
-    type TextField = (typeof textFields)[number];
-
-    const assignNullable = (field: TextField) => {
-      const value = user[field];
-      if (value === undefined) return;
-      const normalized = value ?? null;
-      values[field] = normalized;
-      updateSet[field] = normalized;
-    };
-
-    textFields.forEach(assignNullable);
-
-    if (user.lastSignedIn !== undefined) {
-      values.lastSignedIn = user.lastSignedIn;
-      updateSet.lastSignedIn = user.lastSignedIn;
-    }
-    if (user.role !== undefined) {
-      values.role = user.role;
-      updateSet.role = user.role;
-    } else if (isAllowlistedAdminEmail(user.email)) {
-      values.role = "admin";
-      updateSet.role = "admin";
-    }
-
-    if (!values.lastSignedIn) {
-      values.lastSignedIn = new Date();
-    }
-
-    if (Object.keys(updateSet).length === 0) {
-      updateSet.lastSignedIn = new Date();
-    }
-
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
-      set: updateSet,
-    });
-  } catch (error) {
-    console.error("[Database] Failed to upsert user:", error);
-    throw error;
-  }
+      name: user.name ?? null,
+      email: user.email ?? null,
+      loginMethod: user.loginMethod ?? null,
+      role: user.role ?? "user",
+      lastSignedIn: (user.lastSignedIn ?? new Date()).toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  });
 }
 
-export async function getUserByOpenId(openId: string) {
-  const db = await getDb();
-  if (!db) {
-    console.warn("[Database] Cannot get user: database not available");
-    return undefined;
-  }
-
-  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-
-  return result.length > 0 ? result[0] : undefined;
+export async function getUserByOpenId(openId: string): Promise<User | undefined> {
+  const rows = await supabaseRequest<User[]>(
+    `${SUPABASE_USERS_TABLE}?select=id,openId,name,email,loginMethod,role,createdAt,updatedAt,lastSignedIn&openId=eq.${encodeURIComponent(openId)}&limit=1`,
+  );
+  return rows[0];
 }
 
 export async function readWorkspaceState(owner: string): Promise<Record<string, unknown> | null> {
-  const db = await getDb();
-  if (!db) throw new Error("Workspace sync needs a configured DATABASE_URL.");
-  const rows = await db.select({ payload: workspaceState.payload }).from(workspaceState).where(eq(workspaceState.owner, owner)).limit(1);
+  const rows = await supabaseRequest<Array<{ payload: Record<string, unknown> }>>(
+    `${SUPABASE_WORKSPACE_TABLE}?select=payload&owner=eq.${encodeURIComponent(owner)}&limit=1`,
+  );
   return rows[0]?.payload ?? null;
 }
 
 export async function writeWorkspaceState(owner: string, payload: Record<string, unknown>): Promise<void> {
-  const db = await getDb();
-  if (!db) throw new Error("Workspace sync needs a configured DATABASE_URL.");
-  await db.insert(workspaceState).values({ owner, payload }).onDuplicateKeyUpdate({ set: { payload, updatedAt: new Date() } });
+  await supabaseRequest<SupabaseRow[]>(SUPABASE_WORKSPACE_TABLE, {
+    method: "POST",
+    headers: {
+      Prefer: "resolution=merge-duplicates,return=minimal",
+    },
+    body: JSON.stringify({ owner, payload, updatedAt: new Date().toISOString() }),
+  });
 }
-
-// TODO: add feature queries here as your schema grows.
