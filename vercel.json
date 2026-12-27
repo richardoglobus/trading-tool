@@ -1,9 +1,9 @@
 {
-  "buildCommand": "pnpm build:vercel",
+  "buildCommand": "pnpm build:static",
   "outputDirectory": "dist/public",
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/api/(.*)", "destination": "/api/index.js?path=$1" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }
